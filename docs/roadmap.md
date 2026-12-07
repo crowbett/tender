@@ -53,3 +53,9 @@ proven by a test that fails when the code is broken, and performance numbers onl
 - [x] A compose file runs tender, settle, the provider simulator, Postgres and Kafka.
 - [x] One trace follows a payment from the merchant's request through tender, settle and Kafka.
 - [x] A Gatling test of authorise-and-capture across both services; record measured numbers with hardware and method.
+
+## Hardening after T4
+- [x] Settle cut off mid-operation (a Toxiproxy proxy in tests): a wallet authorisation, and a card capture whose
+  merchant credit gets no answer after the card was charged, both finish once by recovery.
+- [x] Webhooks go only to public addresses, checked at registration and before each delivery.
+- [x] Least privilege at settle: tender opens clearing accounts with settle 0.3.0's `accounts:system`, not `admin`.

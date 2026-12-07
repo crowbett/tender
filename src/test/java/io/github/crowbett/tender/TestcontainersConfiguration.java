@@ -27,7 +27,7 @@ import tools.jackson.databind.json.JsonMapper;
 public class TestcontainersConfiguration {
 
     /** The settle release tender is tested against. Bumping it is the contract check. */
-    public static final String SETTLE_IMAGE = "ghcr.io/crowbett/settle:0.2.1";
+    public static final String SETTLE_IMAGE = "ghcr.io/crowbett/settle:0.3.0";
 
     public static final String TENDER_CLIENT_SECRET = "tender-test-secret";
     /** A second settle client standing in for a bank, to fund wallets: tender itself cannot mint money. */
@@ -85,7 +85,9 @@ public class TestcontainersConfiguration {
                 .withEnv("SPRING_DATASOURCE_PASSWORD", "settle")
                 .withEnv("SPRING_KAFKA_BOOTSTRAP_SERVERS", KAFKA_LISTENER)
                 .withEnv("SETTLE_SECURITY_CLIENTS_TENDER_SECRET", TENDER_CLIENT_SECRET)
-                .withEnv("SETTLE_SECURITY_CLIENTS_TENDER_SCOPES", "accounts:read,accounts:write,transfers:write,admin")
+                .withEnv(
+                        "SETTLE_SECURITY_CLIENTS_TENDER_SCOPES",
+                        "accounts:read,accounts:write,transfers:write,accounts:system")
                 .withEnv("SETTLE_SECURITY_CLIENTS_BANK_SECRET", BANK_CLIENT_SECRET)
                 .withEnv("SETTLE_SECURITY_CLIENTS_BANK_SCOPES", "accounts:read,accounts:write,transfers:write,admin")
                 // Expire holds within a second of their timeout, so expiry tests wait briefly.
@@ -161,7 +163,7 @@ public class TestcontainersConfiguration {
             registry.add("tender.settle.base-url", settleOutage::baseUrl);
             registry.add("spring.security.oauth2.client.registration.settle.client-secret", () -> TENDER_CLIENT_SECRET);
             registry.add(
-                    "spring.security.oauth2.client.registration.settle-admin.client-secret",
+                    "spring.security.oauth2.client.registration.settle-system.client-secret",
                     () -> TENDER_CLIENT_SECRET);
         };
     }

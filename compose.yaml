@@ -51,7 +51,7 @@ services:
 
   settle:
     profiles: [stack]
-    image: ghcr.io/crowbett/settle:0.2.1
+    image: ghcr.io/crowbett/settle:0.3.0
     depends_on:
       settle-postgres:
         condition: service_healthy
@@ -65,9 +65,9 @@ services:
       SPRING_DATASOURCE_USERNAME: settle
       SPRING_DATASOURCE_PASSWORD: settle
       SPRING_KAFKA_BOOTSTRAP_SERVERS: kafka:19092
-      # Tender's client; admin only to open its card clearing accounts (SYSTEM accounts).
+      # Tender's client; accounts:system only to open its card clearing accounts (SYSTEM accounts).
       SETTLE_SECURITY_CLIENTS_TENDER_SECRET: tender-demo-secret
-      SETTLE_SECURITY_CLIENTS_TENDER_SCOPES: accounts:read,accounts:write,transfers:write,admin
+      SETTLE_SECURITY_CLIENTS_TENDER_SCOPES: accounts:read,accounts:write,transfers:write,accounts:system
       MANAGEMENT_OPENTELEMETRY_TRACING_EXPORT_OTLP_ENDPOINT: http://jaeger:4318/v1/traces
 
   settle-postgres:

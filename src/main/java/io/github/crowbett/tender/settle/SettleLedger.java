@@ -20,15 +20,15 @@ import org.springframework.web.client.RestClientException;
 public class SettleLedger {
 
     private final SettleApi api;
-    private final SettleApi adminApi;
+    private final SettleApi systemApi;
     private final SettleProperties properties;
 
     SettleLedger(
             @Qualifier("settleApi") SettleApi api,
-            @Qualifier("settleAdminApi") SettleApi adminApi,
+            @Qualifier("settleSystemApi") SettleApi systemApi,
             SettleProperties properties) {
         this.api = api;
-        this.adminApi = adminApi;
+        this.systemApi = systemApi;
         this.properties = properties;
     }
 
@@ -44,10 +44,11 @@ public class SettleLedger {
 
     /**
      * Opens a SYSTEM account owned by tender, one that can go negative, such as a clearing account standing for money
-     * the card network owes. Settle requires the admin scope for it, so this call alone uses a token that carries it.
+     * the card network owes. Settle requires the accounts:system scope for it, so this call alone uses a token that
+     * carries it.
      */
     public SettleAccount openSystemAccount(String name, String currency) {
-        return call(() -> adminApi.openAccount(new SettleApi.OpenAccount(name, currency, "SYSTEM")));
+        return call(() -> systemApi.openAccount(new SettleApi.OpenAccount(name, currency, "SYSTEM")));
     }
 
     public SettleAccount account(UUID id) {

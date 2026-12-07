@@ -22,7 +22,7 @@ import tools.jackson.databind.json.JsonMapper;
  * The clients for settle's API: {@link SettleApi} proxies over RestClients that fetch and cache a client-credentials
  * token, send it with every call, and turn error responses into {@link SettleRejectedException} or {@link
  * SettleUnavailableException}. One uses the everyday registration; the other, for opening SYSTEM accounts only, asks
- * for the admin scope as well, so no other call carries it.
+ * for the accounts:system scope as well, so no other call carries it.
  */
 @Configuration(proxyBeanMethods = false)
 @EnableConfigurationProperties(SettleProperties.class)
@@ -46,13 +46,13 @@ class SettleClientConfiguration {
     }
 
     @Bean
-    SettleApi settleAdminApi(
+    SettleApi settleSystemApi(
             RestClient.Builder builder,
             SettleProperties properties,
             ClientRegistrationRepository registrations,
             OAuth2AuthorizedClientService authorizedClients,
             JsonMapper json) {
-        return client(builder, properties, properties.adminRegistrationId(), registrations, authorizedClients, json);
+        return client(builder, properties, properties.systemRegistrationId(), registrations, authorizedClients, json);
     }
 
     private static SettleApi client(

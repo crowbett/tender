@@ -19,7 +19,7 @@ of record. Merchants authorise, capture, cancel and refund payments through tend
 - **Webhooks from an outbox,** queued in the payment's transaction, HMAC-signed, sent only to public addresses,
   retried for about two days, every attempt recorded, replayable. [`verifier/`](verifier) is the sample to copy.
 - **Callers and contract.** Merchants and operators use API keys stored only as SHA-256 hashes; tender calls settle as
-  an OAuth2 client. It never reads settle's database: tests run the released `ghcr.io/crowbett/settle:0.2.1` image.
+  an OAuth2 client. It never reads settle's database: tests run the released `ghcr.io/crowbett/settle:0.3.0` image.
 - **One trace end to end,** from the merchant's request through tender, settle and settle's Kafka event back to
   tender; a test and CI's compose run (in Jaeger) both check every hop is in the trace.
 
@@ -58,7 +58,7 @@ Needs JDK 25 (`mise install`) and Docker. Wallets are funded from outside tender
 ```sh
 ./gradlew check         # formatting, Error Prone + NullAway, Modulith module boundaries, integration tests
 ./gradlew bootBuildImage :simulator:bootBuildImage && docker compose --profile stack up -d
-scripts/trace-check.sh  # one payment: tender :8081 -> settle 0.2.1 :8080 -> Kafka -> tender; Jaeger on :16686
+scripts/trace-check.sh  # one payment: tender :8081 -> settle 0.3.0 :8080 -> Kafka -> tender; Jaeger on :16686
 ./gradlew gatlingRun    # the load test above, against that stack
 ```
 
