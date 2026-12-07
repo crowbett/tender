@@ -78,7 +78,7 @@ balance in settle is backed only by the clearing account's claim on the network.
 - [x] The simulator settles: it cuts a settlement file per currency (each capture and refund once, with the provider's
   fee per capture) and serves it over its API, with control totals. Per card it can leave a line out until the next
   file, misstate its amount, or repeat it.
-- [ ] Tender imports each file once, by the provider's file id, and matches every line to the capture or refund it
+- [x] Tender imports each file once, by the provider's file id, and matches every line to the capture or refund it
   recorded. In settle, the network pays the file's net into clearing and a provider-fees account covers the fees, so a
   clean file brings clearing back to what is still unsettled. Fees are tender's cost; merchant pricing is out of scope.
 - [ ] Anything that does not match becomes a discrepancy for an operator: a line tender never made, a misstated amount,

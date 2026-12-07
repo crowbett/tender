@@ -1,7 +1,9 @@
 package io.github.crowbett.tender;
 
+import java.time.Instant;
 import java.util.Map;
 import java.util.UUID;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.web.client.RestClient;
 
@@ -39,10 +41,88 @@ public final class Cardsim {
         }
     }
 
+    /** What goes wrong with a card's lines in the next settlement file: left out, misstated by one, or repeated. */
+    public enum SettlementFault {
+        OMIT,
+        MISSTATE,
+        DUPLICATE
+    }
+
+    /** A settlement file the simulator cut, with its control totals. */
+    public record SettlementFile(
+            String id,
+            String currency,
+            Instant cutoffAt,
+            int lines,
+            long captured,
+            long refunded,
+            long fees,
+            long net) {}
+
+    private record Authorization(String id) {}
+
     private final RestClient sim;
+    private final RestClient merchantApi;
 
     Cardsim(String baseUrl) {
         this.sim = RestClient.builder().baseUrl(baseUrl).build();
+        this.merchantApi = RestClient.builder()
+                .baseUrl(baseUrl)
+                .defaultHeader(HttpHeaders.AUTHORIZATION, "Bearer " + TestcontainersConfiguration.PROVIDER_API_KEY)
+                .build();
+    }
+
+    /** Cuts a settlement file of everything unsettled in {@code currency}, as the provider does each day. */
+    public SettlementFile settle(String currency) {
+        SettlementFile file = sim.post()
+                .uri("/sim/settlements?currency={currency}", currency)
+                .retrieve()
+                .body(SettlementFile.class);
+        if (file == null) {
+            throw new IllegalStateException("the simulator cut no settlement file in " + currency);
+        }
+        return file;
+    }
+
+    /** Makes the card's lines in the next settlement file for their currency go wrong as {@code fault} says. */
+    public void settlementFault(String card, SettlementFault fault) {
+        sim.put()
+                .uri("/sim/cards/{card}/settlement-fault", card)
+                .contentType(MediaType.APPLICATION_JSON)
+                .body(Map.of("fault", fault))
+                .retrieve()
+                .toBodilessEntity();
+    }
+
+    /**
+     * Authorises and captures {@code amount} at the provider directly, as another system using the same merchant
+     * account would, so tender has no record of it. Returns the authorisation id.
+     */
+    public String captureElsewhere(String card, long amount, String currency) {
+        Authorization authorization = merchantApi
+                .post()
+                .uri("/v1/authorizations")
+                .header("Idempotency-Key", UUID.randomUUID().toString())
+                .contentType(MediaType.APPLICATION_JSON)
+                .body(Map.of(
+                        "reference", "elsewhere-" + UUID.randomUUID(),
+                        "card", card,
+                        "amount", amount,
+                        "currency", currency))
+                .retrieve()
+                .body(Authorization.class);
+        if (authorization == null) {
+            throw new IllegalStateException("the simulator made no authorisation");
+        }
+        merchantApi
+                .post()
+                .uri("/v1/authorizations/{id}/captures", authorization.id())
+                .header("Idempotency-Key", UUID.randomUUID().toString())
+                .contentType(MediaType.APPLICATION_JSON)
+                .body(Map.of())
+                .retrieve()
+                .toBodilessEntity();
+        return authorization.id();
     }
 
     /** A card the simulator approves. */

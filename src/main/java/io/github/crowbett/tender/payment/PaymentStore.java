@@ -7,6 +7,7 @@ import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.List;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
 import org.jspecify.annotations.Nullable;
@@ -19,7 +20,8 @@ import org.springframework.transaction.annotation.Transactional;
 /**
  * Payments, their operations and refunds in tender's database. Writes join the caller's transaction. Every change of a
  * payment's status, and every refund's outcome, publishes a {@link PaymentEvent} in that transaction, as a Spring Data
- * repository publishes its aggregates' events: no caller can change a payment without the event.
+ * repository publishes its aggregates' events: no caller can change a payment without the event. A card capture or
+ * refund that succeeds also publishes a {@link CardMoneyMoved}.
  */
 @Component
 class PaymentStore {
@@ -207,7 +209,7 @@ class PaymentStore {
                         update payment_operation set state = 'SUCCEEDED', settle_transfer_id = :transfer,
                             provider_reference = :reference, completed_at = :at
                         where id = :id and state = 'PENDING'
-                        returning kind, payment_id, merchant_id
+                        returning kind, payment_id, merchant_id, amount
                         """)
                 .param("transfer", settleTransferId, Types.OTHER)
                 .param("reference", providerReference, Types.VARCHAR)
@@ -215,7 +217,10 @@ class PaymentStore {
                 .param("id", operationId)
                 .query(PaymentStore::completed)
                 .optional()
-                .ifPresent(completed -> refundCompleted(operationId, completed, at));
+                .ifPresent(completed -> {
+                    refundCompleted(operationId, completed, at);
+                    cardMoneyMoved(completed, providerReference, at);
+                });
     }
 
     @Transactional(propagation = Propagation.MANDATORY)
@@ -223,7 +228,7 @@ class PaymentStore {
         jdbc.sql("""
                         update payment_operation set state = 'FAILED', failure = ?, completed_at = ?
                         where id = ? and state = 'PENDING'
-                        returning kind, payment_id, merchant_id
+                        returning kind, payment_id, merchant_id, amount
                         """)
                 .params(failure, utc(at), operationId)
                 .query(PaymentStore::completed)
@@ -231,14 +236,39 @@ class PaymentStore {
                 .ifPresent(completed -> refundCompleted(operationId, completed, at));
     }
 
-    /** What an operation that just completed was, to tell whether a refund's outcome needs publishing. */
-    private record Completed(Operation.Kind kind, UUID paymentId, UUID merchantId) {}
+    /** What an operation that just completed was, to tell which events it needs. */
+    private record Completed(Operation.Kind kind, UUID paymentId, UUID merchantId, long amount) {}
 
     private static Completed completed(ResultSet rs, int row) throws SQLException {
         return new Completed(
                 Operation.Kind.valueOf(rs.getString("kind")),
                 rs.getObject("payment_id", UUID.class),
-                rs.getObject("merchant_id", UUID.class));
+                rs.getObject("merchant_id", UUID.class),
+                rs.getLong("amount"));
+    }
+
+    /** A card capture or refund that succeeded has moved money in settle, which a settlement file should list. */
+    private void cardMoneyMoved(Completed completed, @Nullable String providerReference, Instant at) {
+        CardMoneyMoved.Type type = switch (completed.kind()) {
+            case CAPTURE -> CardMoneyMoved.Type.CAPTURE;
+            case REFUND -> CardMoneyMoved.Type.REFUND;
+            case AUTHORIZE, VOID -> null;
+        };
+        if (type == null) {
+            return;
+        }
+        Payment payment = find(completed.paymentId()).orElseThrow();
+        if (payment.method() != PaymentMethod.CARD) {
+            return;
+        }
+        events.publishEvent(new CardMoneyMoved(
+                type,
+                Objects.requireNonNull(providerReference, "a card capture or refund names the provider's record"),
+                completed.paymentId(),
+                completed.merchantId(),
+                completed.amount(),
+                payment.currency(),
+                at));
     }
 
     private void refundCompleted(UUID operationId, Completed completed, Instant at) {

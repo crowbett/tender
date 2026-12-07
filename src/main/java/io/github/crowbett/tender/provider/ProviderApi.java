@@ -49,4 +49,11 @@ interface ProviderApi {
 
     @GetExchange("/refunds")
     List<ProviderRefund> refunds(@RequestParam String reference);
+
+    @GetExchange("/settlement-files")
+    List<ProviderSettlementFile> settlementFiles(
+            @RequestParam String currency, @RequestParam(required = false) @Nullable String after);
+
+    @GetExchange(url = "/settlement-files/{id}", accept = "text/csv")
+    String settlementFile(@PathVariable String id);
 }

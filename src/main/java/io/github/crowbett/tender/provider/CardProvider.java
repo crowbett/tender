@@ -7,9 +7,14 @@ import java.time.Duration;
 import java.util.List;
 import java.util.Optional;
 import java.util.function.Supplier;
+import org.jspecify.annotations.Nullable;
 import org.springframework.stereotype.Component;
 import org.springframework.web.client.ResourceAccessException;
 import org.springframework.web.client.RestClientException;
+import tools.jackson.core.JacksonException;
+import tools.jackson.dataformat.csv.CsvMapper;
+import tools.jackson.dataformat.csv.CsvReadFeature;
+import tools.jackson.dataformat.csv.CsvSchema;
 
 /**
  * Tender's view of the card provider. Calls that act take an idempotency key, so a repeat replays the first answer;
@@ -21,6 +26,9 @@ import org.springframework.web.client.RestClientException;
  */
 @Component
 public class CardProvider {
+
+    private static final CsvMapper CSV =
+            CsvMapper.builder().enable(CsvReadFeature.EMPTY_STRING_AS_NULL).build();
 
     private final ProviderApi api;
     private final ProviderProperties properties;
@@ -82,6 +90,69 @@ public class CardProvider {
     public Optional<ProviderRefund> findRefund(String reference) {
         List<ProviderRefund> found = call(() -> api.refunds(reference));
         return found.stream().findFirst();
+    }
+
+    /** The settlement files the provider has cut for {@code currency}, oldest first, after {@code after} if given. */
+    public List<ProviderSettlementFile> settlementFiles(String currency, @Nullable String after) {
+        return call(() -> api.settlementFiles(currency, after));
+    }
+
+    /**
+     * The file's lines, checked against its control totals. A file that does not add up to them (cut short, say) is no
+     * answer yet, so the caller tries again later rather than import part of it.
+     */
+    public List<ProviderSettlementLine> settlementLines(ProviderSettlementFile file) {
+        String csv = call(() -> api.settlementFile(file.id()));
+        List<ProviderSettlementLine> lines;
+        try {
+            lines = CSV.readerFor(ProviderSettlementLine.class)
+                    .with(CsvSchema.emptySchema().withHeader())
+                    .<ProviderSettlementLine>readValues(csv)
+                    .readAll();
+        } catch (JacksonException e) {
+            throw new ProviderUnavailableException(
+                    "settlement file " + file.id() + " could not be read: " + e.getOriginalMessage(), e);
+        }
+        String mismatch = mismatch(file, lines);
+        if (mismatch != null) {
+            throw new ProviderUnavailableException(
+                    "settlement file " + file.id() + " does not match its control totals: " + mismatch);
+        }
+        return lines;
+    }
+
+    /** What in {@code lines} disagrees with the file's control totals, or null if nothing does. */
+    static @Nullable String mismatch(ProviderSettlementFile file, List<ProviderSettlementLine> lines) {
+        long captured = 0;
+        long refunded = 0;
+        long fees = 0;
+        for (ProviderSettlementLine line : lines) {
+            if (!line.currency().equals(file.currency())) {
+                return "a line in " + line.currency();
+            }
+            if (line.amount() <= 0
+                    || line.fee() < 0
+                    || (line.type() == ProviderSettlementLine.Type.REFUND) != (line.refundId() != null)) {
+                return "a malformed line for authorisation " + line.authorizationId();
+            }
+            if (line.type() == ProviderSettlementLine.Type.CAPTURE) {
+                captured = Math.addExact(captured, line.amount());
+            } else {
+                refunded = Math.addExact(refunded, line.amount());
+            }
+            fees = Math.addExact(fees, line.fee());
+        }
+        if (lines.size() != file.lines()) {
+            return lines.size() + " lines, not " + file.lines();
+        }
+        if (captured != file.captured() || refunded != file.refunded() || fees != file.fees()) {
+            return "captured " + captured + ", refunded " + refunded + " and fees " + fees + ", not " + file.captured()
+                    + ", " + file.refunded() + " and " + file.fees();
+        }
+        if (file.net() != Math.subtractExact(Math.subtractExact(captured, refunded), fees)) {
+            return "net " + file.net() + " is not captured less refunded less fees";
+        }
+        return null;
     }
 
     private <T> T call(Supplier<T> request) {

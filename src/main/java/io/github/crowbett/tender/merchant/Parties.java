@@ -9,6 +9,7 @@ import java.time.Clock;
 import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
+import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
@@ -81,7 +82,15 @@ public class Parties {
         });
     }
 
-    private Optional<UUID> findClearingAccount(String currency) {
+    /** The currencies tender has a card clearing account in: those it has taken card payments in. */
+    public List<String> clearingCurrencies() {
+        return jdbc.sql("select currency from clearing_account order by currency")
+                .query((rs, row) -> rs.getString("currency"))
+                .list();
+    }
+
+    /** Tender's card clearing account in settle for {@code currency}, if it has needed one yet. */
+    public Optional<UUID> findClearingAccount(String currency) {
         return jdbc.sql("select settle_account_id from clearing_account where currency = ?")
                 .param(currency)
                 .query((rs, row) -> rs.getObject("settle_account_id", UUID.class))

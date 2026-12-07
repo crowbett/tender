@@ -1,8 +1,11 @@
 package io.github.crowbett.tender;
 
+import java.util.Currency;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicInteger;
 import org.jspecify.annotations.Nullable;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
@@ -22,6 +25,13 @@ import tools.jackson.databind.json.JsonMapper;
 public final class TenderApi {
 
     public static final String OPERATOR_KEY = "tk_operator0test_operator-test-secret";
+
+    private static final List<String> FRESH_CURRENCIES = Currency.getAvailableCurrencies().stream()
+            .map(Currency::getCurrencyCode)
+            .filter(code -> !code.equals("USD"))
+            .sorted()
+            .toList();
+    private static final AtomicInteger CURRENCIES_USED = new AtomicInteger();
 
     public record Response(
             int status, JsonNode body, @Nullable String replayed) {
@@ -95,8 +105,44 @@ public final class TenderApi {
 
     /** Asks to pay {@code amount} by {@code card}, a token from the card provider. */
     public Response authorizeCard(Merchant merchant, String key, String card, long amount) {
+        return authorizeCard(merchant, key, card, amount, "USD");
+    }
+
+    public Response authorizeCard(Merchant merchant, String key, String card, long amount, String currency) {
         return post(
-                "/api/v1/payments", merchant.apiKey(), key, Map.of("card", card, "amount", amount, "currency", "USD"));
+                "/api/v1/payments",
+                merchant.apiKey(),
+                key,
+                Map.of("card", card, "amount", amount, "currency", currency));
+    }
+
+    /** A card payment of {@code amount} in {@code currency}, authorised and captured, failing the test if it was not. */
+    public UUID capturedByCard(Merchant merchant, String card, long amount, String currency) {
+        Response authorized = authorizeCard(merchant, newKey(), card, amount, currency);
+        require(authorized, 201);
+        Response captured = capture(merchant, authorized.id(), null);
+        require(captured, 200);
+        if (!"CAPTURED".equals(captured.text("status"))) {
+            throw new AssertionError("expected CAPTURED: " + captured.body());
+        }
+        return authorized.id();
+    }
+
+    /**
+     * An ISO 4217 currency no other test has used, so a test that reads the totals of a currency, such as its card
+     * clearing account, sees only its own payments.
+     */
+    public static String freshCurrency() {
+        int next = CURRENCIES_USED.getAndIncrement();
+        if (next >= FRESH_CURRENCIES.size()) {
+            throw new IllegalStateException("every ISO currency has been used");
+        }
+        return FRESH_CURRENCIES.get(next);
+    }
+
+    /** An operator's GET. */
+    public Response operator(String path) {
+        return send(MockMvcRequestBuilders.get(path), OPERATOR_KEY);
     }
 
     public Response authorizeCard(Merchant merchant, String card, long amount) {

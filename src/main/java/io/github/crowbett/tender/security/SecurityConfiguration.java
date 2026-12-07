@@ -44,6 +44,12 @@ class SecurityConfiguration {
                         .requestMatchers("/api/v1/customers", "/api/v1/customers/**")
                         .hasRole(Caller.OPERATOR)
                         .requestMatchers(
+                                "/api/v1/settlement-files",
+                                "/api/v1/settlement-files/**",
+                                "/api/v1/settlement-discrepancies",
+                                "/api/v1/reconciliation/**")
+                        .hasRole(Caller.OPERATOR)
+                        .requestMatchers(
                                 "/api/v1/webhook-endpoint", "/api/v1/webhook-events", "/api/v1/webhook-events/**")
                         .hasRole(Caller.MERCHANT)
                         .requestMatchers(HttpMethod.GET, "/api/v1/payments/**")
