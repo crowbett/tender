@@ -115,12 +115,24 @@ public class TestcontainersConfiguration {
         return new CallbackInbox(json);
     }
 
+    /** Where the simulator sends its callbacks, reached from its container through an exposed host port. */
+    @FunctionalInterface
+    interface CallbackTarget {
+        String url();
+    }
+
+    /** The tests' inbox; a local run replaces it with tender itself (see {@link TestTenderApplication}). */
+    @Bean
+    CallbackTarget callbackTarget(CallbackInbox callbackInbox) {
+        return callbackInbox::url;
+    }
+
     /**
-     * The simulator's jar, which the build passes in; run the tests through Gradle to get it. Takes the inbox so the host
-     * port it listens on is exposed before the container starts.
+     * The simulator's jar, which the build passes in; run the tests through Gradle to get it. Takes the callback target
+     * so the host port it listens on is exposed before the container starts.
      */
     @Bean
-    GenericContainer<?> cardsimContainer(CallbackInbox callbackInbox) {
+    GenericContainer<?> cardsimContainer(CallbackTarget callbackTarget) {
         String jar = System.getProperty("tender.simulator.jar");
         if (jar == null) {
             throw new IllegalStateException("tender.simulator.jar is unset: run the tests with ./gradlew test");
@@ -144,9 +156,9 @@ public class TestcontainersConfiguration {
     }
 
     @Bean
-    DynamicPropertyRegistrar providerProperties(GenericContainer<?> cardsimContainer, CallbackInbox callbackInbox) {
+    DynamicPropertyRegistrar providerProperties(GenericContainer<?> cardsimContainer, CallbackTarget callbackTarget) {
         return registry -> {
-            registry.add("tender.provider.callback-url", callbackInbox::url);
+            registry.add("tender.provider.callback-url", callbackTarget::url);
             registry.add("tender.provider.base-url", () -> cardsimBaseUrl(cardsimContainer));
             registry.add("tender.provider.api-key", () -> PROVIDER_API_KEY);
             registry.add("tender.provider.callback-secret", () -> PROVIDER_CALLBACK_SECRET);
