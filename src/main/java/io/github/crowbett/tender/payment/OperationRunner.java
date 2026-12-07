@@ -46,7 +46,14 @@ class OperationRunner {
 
         record Rejected(String failure, @Nullable PaymentStatus holdBecame) implements CallOutcome {}
 
-        record Unknown() implements CallOutcome {}
+        /** No definite answer, and from whom: the service that may still be acting on the call. */
+        record Unknown(Silent silent) implements CallOutcome {}
+    }
+
+    /** The service that gave no definite answer. */
+    enum Silent {
+        LEDGER,
+        PROVIDER
     }
 
     private static final Logger log = LoggerFactory.getLogger(OperationRunner.class);
@@ -85,7 +92,13 @@ class OperationRunner {
         IN_PROGRESS
     }
 
-    record Result(PaymentView payment, Answer answer) {}
+    /** {@code silent} names who gave no answer, for an UNKNOWN result only. */
+    record Result(
+            PaymentView payment, Answer answer, @Nullable Silent silent) {
+        Result(PaymentView payment, Answer answer) {
+            this(payment, answer, null);
+        }
+    }
 
     /**
      * The longest one operation's calls can take: a card operation makes at most two provider calls (the call and, when
@@ -170,7 +183,7 @@ class OperationRunner {
             return rejected(operation, e);
         } catch (SettleUnavailableException e) {
             log.warn("Operation {} on payment {} has no answer yet: {}", operation.id(), payment.id(), e.getMessage());
-            return new CallOutcome.Unknown();
+            return new CallOutcome.Unknown(Silent.LEDGER);
         }
     }
 
@@ -191,7 +204,7 @@ class OperationRunner {
                 String resolution = e.property("resolutionType");
                 if (resolution == null
                         || resolution.equals(operation.kind() == Operation.Kind.CAPTURE ? "POST" : "VOID")) {
-                    yield new CallOutcome.Unknown();
+                    yield new CallOutcome.Unknown(Silent.LEDGER);
                 }
                 yield "EXPIRY".equals(resolution)
                         ? new CallOutcome.Rejected("expired", PaymentStatus.EXPIRED)
@@ -211,9 +224,10 @@ class OperationRunner {
         if (!operation.isPending()) {
             return new Result(payment.toView(), Answer.RECORDED);
         }
-        if (outcome instanceof CallOutcome.Unknown) {
-            // The lease stays: settle may still be acting on the call, so nobody repeats it before the lease runs out.
-            return new Result(payment.toView(), Answer.UNKNOWN);
+        if (outcome instanceof CallOutcome.Unknown(Silent silent)) {
+            // The lease stays: the silent service may still be acting on the call, so nobody repeats it until the lease
+            // runs out.
+            return new Result(payment.toView(), Answer.UNKNOWN, silent);
         }
         Instant now = clock.instant();
         switch (outcome) {
@@ -260,7 +274,7 @@ class OperationRunner {
                     store.moved(payment.id(), holdBecame, now);
                 }
             }
-            case CallOutcome.Unknown() -> throw new IllegalStateException("handled above");
+            case CallOutcome.Unknown(Silent _) -> throw new IllegalStateException("handled above");
         }
         return new Result(store.find(paymentId).orElseThrow().toView(), Answer.RECORDED);
     }

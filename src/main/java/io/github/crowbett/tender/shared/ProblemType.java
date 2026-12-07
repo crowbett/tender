@@ -17,7 +17,8 @@ public enum ProblemType {
     LEDGER_REFUSED(409, "Ledger refused the operation"),
     AMOUNT_EXCEEDS_AUTHORIZED(422, "Amount exceeds authorized"),
     REFUND_EXCEEDS_CAPTURED(422, "Refund exceeds captured"),
-    SETTLE_UNAVAILABLE(503, "Ledger unavailable");
+    SETTLE_UNAVAILABLE(503, "Ledger unavailable"),
+    PROVIDER_UNAVAILABLE(503, "Card provider unavailable");
 
     private final int status;
     private final String title;

@@ -2,6 +2,7 @@ package io.github.crowbett.tender.payment;
 
 import io.github.crowbett.tender.merchant.Parties;
 import io.github.crowbett.tender.payment.OperationRunner.CallOutcome;
+import io.github.crowbett.tender.payment.OperationRunner.Silent;
 import io.github.crowbett.tender.provider.CardProvider;
 import io.github.crowbett.tender.provider.ProviderAuthorization;
 import io.github.crowbett.tender.provider.ProviderRefund;
@@ -37,8 +38,11 @@ class CardOperations {
 
     /** An answer that cannot be right, such as settle refusing a credit from clearing: treated as no answer. */
     private static final class NoAnswer extends RuntimeException {
-        NoAnswer(String message, Throwable cause) {
+        private final Silent silent;
+
+        NoAnswer(Silent silent, String message, Throwable cause) {
             super(message, cause);
+            this.silent = silent;
         }
     }
 
@@ -64,10 +68,23 @@ class CardOperations {
                         case VOID -> voidAuthorization(operation, payment);
                         case REFUND -> refund(operation, payment);
                     });
-        } catch (ProviderUnavailableException | SettleUnavailableException | NoAnswer e) {
-            log.warn("Operation {} on payment {} has no answer yet: {}", operation.id(), payment.id(), e.getMessage());
-            return new CallOutcome.Unknown();
+        } catch (ProviderUnavailableException e) {
+            return unknown(operation, Silent.PROVIDER, e);
+        } catch (SettleUnavailableException e) {
+            return unknown(operation, Silent.LEDGER, e);
+        } catch (NoAnswer e) {
+            return unknown(operation, e.silent, e);
         }
+    }
+
+    private static CallOutcome unknown(Operation operation, Silent silent, RuntimeException e) {
+        log.warn(
+                "Operation {} on payment {} has no answer from the {} yet: {}",
+                operation.id(),
+                operation.paymentId(),
+                silent.name().toLowerCase(Locale.ROOT),
+                e.getMessage());
+        return new CallOutcome.Unknown(silent);
     }
 
     private CallOutcome authorize(Operation operation, Payment payment) {
@@ -158,7 +175,7 @@ class CardOperations {
         try {
             return question.get();
         } catch (ProviderRejectedException e) {
-            throw new NoAnswer("the provider refused to say what happened: " + e.problem(), e);
+            throw new NoAnswer(Silent.PROVIDER, "the provider refused to say what happened: " + e.problem(), e);
         }
     }
 
@@ -203,7 +220,7 @@ class CardOperations {
         try {
             clearing = parties.clearingAccount(payment.currency());
         } catch (SettleRejectedException e) {
-            throw new NoAnswer("settle refused to open the clearing account: " + e.problem(), e);
+            throw new NoAnswer(Silent.LEDGER, "settle refused to open the clearing account: " + e.problem(), e);
         }
         UUID merchant = parties.merchant(payment.merchantId()).settleAccountId();
         String memo = operation.kind().name().toLowerCase(Locale.ROOT) + " " + operation.id() + " of card payment "
@@ -220,7 +237,7 @@ class CardOperations {
                     "Settle refused to credit merchant from clearing for operation {}: {}",
                     operation.id(),
                     e.problem());
-            throw new NoAnswer("settle refused a clearing credit: " + e.problem(), e);
+            throw new NoAnswer(Silent.LEDGER, "settle refused a clearing credit: " + e.problem(), e);
         }
     }
 }

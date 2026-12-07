@@ -256,7 +256,10 @@ class Payments {
     private static PaymentView answer(Operation operation, OperationRunner.Result result) {
         return switch (result.answer()) {
             case RECORDED -> result.payment();
-            case UNKNOWN -> throw new PaymentExceptions.LedgerUnavailable(operation.paymentId());
+            case UNKNOWN ->
+                throw result.silent() == OperationRunner.Silent.PROVIDER
+                        ? new PaymentExceptions.ProviderUnavailable(operation.paymentId())
+                        : new PaymentExceptions.LedgerUnavailable(operation.paymentId());
             case IN_PROGRESS -> throw new PaymentExceptions.RequestInProgress(operation.idempotencyKey());
         };
     }

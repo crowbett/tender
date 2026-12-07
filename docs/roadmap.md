@@ -36,12 +36,12 @@ proven by a test that fails when the code is broken, and performance numbers onl
 ## T2: card payments through a simulated provider
 - [x] A provider simulator, a small app in this repo run as its own container, that authorises, captures and refunds
   cards and can be told to be slow, fail, time out after acting, or call back twice.
-- [ ] Unknown outcomes: after a timeout tender asks the provider for the payment's status before deciding, and never
+- [x] Unknown outcomes: after a timeout tender asks the provider for the payment's status before deciding, and never
   charges twice.
 - [ ] Provider callbacks are HMAC-signed with a timestamp (replay window), deduplicated, and applied in state order
   even when they arrive out of order.
 - [x] Captured card money is posted in settle from a card clearing account to the merchant.
-- [ ] Timeouts, retries with backoff and a circuit breaker on provider calls (Resilience4j), each failure mode tested.
+- [x] Timeouts, retries with backoff and a circuit breaker on provider calls (Resilience4j), each failure mode tested.
 
 ## T3: merchant webhooks
 - [ ] Payment events reach merchant endpoints from a transactional outbox: HMAC-SHA256 signed with a timestamp,

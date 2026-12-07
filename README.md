@@ -3,8 +3,7 @@
 A payment gateway in front of [settle](https://github.com/crowbett/settle), the double-entry ledger it uses as its book
 of record. Merchants authorise, capture, cancel and refund payments through tender; settle holds and moves the money.
 
-**Status:** T1, wallet payments, is done; T2, card payments through a simulated provider, is in progress. The plan of
-record is [docs/roadmap.md](docs/roadmap.md).
+**Status:** T1 (wallet payments) is done, T2 (card payments) is in progress; plan in [docs/roadmap.md](docs/roadmap.md).
 
 ## What it shows
 
@@ -12,6 +11,8 @@ record is [docs/roadmap.md](docs/roadmap.md).
   with a timeout; capturing posts it, in full or in part; cancelling voids it; refunds are transfers back.
 - **Cards through a provider.** A card payment is authorised, captured, voided and refunded at a card provider (a
   simulator in this repo, run as a container); captured money reaches the merchant in settle from a clearing account.
+  Failed calls are retried with their key behind a circuit breaker, and one that timed out is looked up before tender
+  decides anything, so a card is never charged twice.
 - **A saga that moves money once.** Every settle call is recorded before it is made, with an idempotency key derived
   from the merchant's. If tender dies between settle's answer and its own commit, a recovery job, or the merchant
   retrying with the same key, repeats the call and settle replays its first answer.

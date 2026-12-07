@@ -107,6 +107,27 @@ final class PaymentExceptions {
     }
 
     /**
+     * The card provider did not give a definite answer, even after retries and asking what happened. The payment keeps
+     * its operation in progress; the recovery job, or a retry with the same idempotency key, finishes it.
+     */
+    static final class ProviderUnavailable extends DomainException {
+        private final UUID paymentId;
+
+        ProviderUnavailable(UUID paymentId) {
+            super(
+                    ProblemType.PROVIDER_UNAVAILABLE,
+                    "The card provider has not answered for payment " + paymentId
+                            + "; retry with the same Idempotency-Key");
+            this.paymentId = paymentId;
+        }
+
+        @Override
+        public Map<String, Object> properties() {
+            return Map.of("paymentId", paymentId);
+        }
+    }
+
+    /**
      * Settle did not give a definite answer. The payment keeps its operation in progress; the recovery job, or a retry
      * with the same idempotency key, finishes it.
      */

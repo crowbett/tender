@@ -10,7 +10,8 @@ import org.springframework.context.annotation.Import;
 
 /**
  * One shared application context and set of containers for every integration test. Scheduled jobs are off, so a test
- * runs the recovery job by calling it, and stalled operations are recoverable at once.
+ * runs the recovery job by calling it, and stalled operations are recoverable at once. Provider calls time out after a
+ * second and retry quickly, so failure tests run fast.
  */
 @Target(ElementType.TYPE)
 @Retention(RetentionPolicy.RUNTIME)
@@ -18,7 +19,10 @@ import org.springframework.context.annotation.Import;
         properties = {
             "tender.scheduling.enabled=false",
             "tender.recovery.grace=PT0S",
-            "tender.security.operator-key=" + TenderApi.OPERATOR_KEY
+            "tender.security.operator-key=" + TenderApi.OPERATOR_KEY,
+            "tender.provider.connect-timeout=PT1S",
+            "tender.provider.read-timeout=PT1S",
+            "tender.provider.backoff=PT0.05S"
         })
 @AutoConfigureMockMvc
 @Import({TestcontainersConfiguration.class, TenderApiConfiguration.class})
