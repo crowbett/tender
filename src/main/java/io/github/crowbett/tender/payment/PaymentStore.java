@@ -2,6 +2,7 @@ package io.github.crowbett.tender.payment;
 
 import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.sql.Types;
 import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
@@ -19,11 +20,12 @@ import org.springframework.transaction.annotation.Transactional;
 class PaymentStore {
 
     private static final String PAYMENT_COLUMNS = """
-            id, merchant_id, customer_id, amount, currency, status, timeout_seconds, settle_pending_id, expires_at,
-            decline_reason, captured_amount, refunded_amount, created_at, updated_at""";
+            id, merchant_id, method, customer_id, card_token, amount, currency, status, timeout_seconds,
+            settle_pending_id, provider_authorization_id, expires_at, decline_reason, captured_amount, refunded_amount,
+            created_at, updated_at""";
     private static final String OPERATION_COLUMNS = """
             id, payment_id, merchant_id, kind, amount, settle_key, state, idempotency_key, request_hash,
-            settle_transfer_id, failure, created_at""";
+            settle_transfer_id, provider_reference, failure, created_at""";
 
     private final JdbcClient jdbc;
 
@@ -34,13 +36,16 @@ class PaymentStore {
     @Transactional(propagation = Propagation.MANDATORY)
     void insert(Payment payment) {
         jdbc.sql("""
-                        insert into payment (id, merchant_id, customer_id, amount, currency, status, timeout_seconds,
-                            created_at, updated_at)
-                        values (:id, :merchant, :customer, :amount, :currency, :status, :timeout, :at, :at)
+                        insert into payment (id, merchant_id, method, customer_id, card_token, amount, currency, status,
+                            timeout_seconds, created_at, updated_at)
+                        values (:id, :merchant, :method, :customer, :card, :amount, :currency, :status, :timeout,
+                            :at, :at)
                         """)
                 .param("id", payment.id())
                 .param("merchant", payment.merchantId())
-                .param("customer", payment.customerId())
+                .param("method", payment.method().name())
+                .param("customer", payment.customerId(), Types.OTHER)
+                .param("card", payment.cardToken(), Types.VARCHAR)
                 .param("amount", payment.amount())
                 .param("currency", payment.currency())
                 .param("status", payment.status().name())
@@ -82,6 +87,18 @@ class PaymentStore {
                 at,
                 "hold",
                 settlePendingId,
+                "expires",
+                utc(expiresAt));
+    }
+
+    @Transactional(propagation = Propagation.MANDATORY)
+    void authorizedByCard(UUID id, String providerAuthorizationId, Instant expiresAt, Instant at) {
+        update(
+                id,
+                "status = 'AUTHORIZED', provider_authorization_id = :authorization, expires_at = :expires",
+                at,
+                "authorization",
+                providerAuthorizationId,
                 "expires",
                 utc(expiresAt));
     }
@@ -168,11 +185,17 @@ class PaymentStore {
     }
 
     @Transactional(propagation = Propagation.MANDATORY)
-    void succeeded(UUID operationId, UUID settleTransferId, Instant at) {
+    void succeeded(UUID operationId, @Nullable UUID settleTransferId, @Nullable String providerReference, Instant at) {
         jdbc.sql("""
-                        update payment_operation set state = 'SUCCEEDED', settle_transfer_id = ?, completed_at = ?
-                        where id = ? and state = 'PENDING'
-                        """).params(settleTransferId, utc(at), operationId).update();
+                        update payment_operation set state = 'SUCCEEDED', settle_transfer_id = :transfer,
+                            provider_reference = :reference, completed_at = :at
+                        where id = :id and state = 'PENDING'
+                        """)
+                .param("transfer", settleTransferId, Types.OTHER)
+                .param("reference", providerReference, Types.VARCHAR)
+                .param("at", utc(at))
+                .param("id", operationId)
+                .update();
     }
 
     @Transactional(propagation = Propagation.MANDATORY)
@@ -250,12 +273,15 @@ class PaymentStore {
         return new Payment(
                 rs.getObject("id", UUID.class),
                 rs.getObject("merchant_id", UUID.class),
+                PaymentMethod.valueOf(rs.getString("method")),
                 rs.getObject("customer_id", UUID.class),
+                rs.getString("card_token"),
                 rs.getLong("amount"),
                 rs.getString("currency"),
                 PaymentStatus.valueOf(rs.getString("status")),
                 rs.getLong("timeout_seconds"),
                 rs.getObject("settle_pending_id", UUID.class),
+                rs.getString("provider_authorization_id"),
                 nullableInstant(rs, "expires_at"),
                 rs.getString("decline_reason"),
                 rs.getLong("captured_amount"),
@@ -276,6 +302,7 @@ class PaymentStore {
                 rs.getString("idempotency_key"),
                 rs.getString("request_hash"),
                 rs.getObject("settle_transfer_id", UUID.class),
+                rs.getString("provider_reference"),
                 rs.getString("failure"),
                 instant(rs, "created_at"));
     }

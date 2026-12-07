@@ -3,13 +3,15 @@
 A payment gateway in front of [settle](https://github.com/crowbett/settle), the double-entry ledger it uses as its book
 of record. Merchants authorise, capture, cancel and refund payments through tender; settle holds and moves the money.
 
-**Status:** T1, wallet payments, is done; card payments through a simulated provider (T2) are next. The plan of record
-is [docs/roadmap.md](docs/roadmap.md).
+**Status:** T1, wallet payments, is done; T2, card payments through a simulated provider, is in progress. The plan of
+record is [docs/roadmap.md](docs/roadmap.md).
 
 ## What it shows
 
 - **Payments on holds.** Authorising places a pending transfer in settle from the customer's wallet to the merchant,
   with a timeout; capturing posts it, in full or in part; cancelling voids it; refunds are transfers back.
+- **Cards through a provider.** A card payment is authorised, captured, voided and refunded at a card provider (a
+  simulator in this repo, run as a container); captured money reaches the merchant in settle from a clearing account.
 - **A saga that moves money once.** Every settle call is recorded before it is made, with an idempotency key derived
   from the merchant's. If tender dies between settle's answer and its own commit, a recovery job, or the merchant
   retrying with the same key, repeats the call and settle replays its first answer.
@@ -32,7 +34,7 @@ is [docs/roadmap.md](docs/roadmap.md).
 | Call | Caller | Notes |
 |---|---|---|
 | `POST /api/v1/merchants`, `POST /api/v1/customers`, `GET /api/v1/customers/{id}` | operator | a merchant comes with its API key |
-| `POST /api/v1/payments` | merchant | `customerId`, `amount`, `currency`, optional `timeoutSeconds` |
+| `POST /api/v1/payments` | merchant | `customerId` (wallet) or `card` (provider token), `amount`, `currency` |
 | `POST /api/v1/payments/{id}/capture`, `/cancel`, `/refunds` | merchant | capture takes an optional smaller `amount` |
 | `GET /api/v1/payments/{id}`, `GET /api/v1/payments/{id}/refunds` | merchant | |
 
@@ -45,12 +47,12 @@ RFC 9457 problem details. Amounts are integers in minor units.
 Needs JDK 25 (`mise install`) and Docker.
 
 ```sh
-./gradlew bootTestRun   # tender on :8081, with settle 0.2.1, Postgres and Kafka in containers
+./gradlew bootTestRun   # tender on :8081; settle 0.2.1, the card simulator, Postgres and Kafka in containers
 curl -X POST localhost:8081/api/v1/merchants -H 'Authorization: Bearer tk_demooperator_demo-operator-secret' \
   -H 'Content-Type: application/json' -d '{"name":"shop","currency":"USD"}'
 ```
 
-Wallets are funded from outside tender, by another settle client; card top-ups come with T2.
+Wallets are funded from outside tender, by another settle client.
 
 ## Test it
 

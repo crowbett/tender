@@ -21,6 +21,13 @@ spring:
             client-secret: ${TENDER_SETTLE_CLIENT_SECRET:tender-dev-secret}
             authorization-grant-type: client_credentials
             scope: accounts:read, accounts:write, transfers:write
+          # Only to open tender's card clearing accounts: settle requires the admin scope for any SYSTEM account.
+          settle-admin:
+            provider: settle
+            client-id: tender
+            client-secret: ${TENDER_SETTLE_CLIENT_SECRET:tender-dev-secret}
+            authorization-grant-type: client_credentials
+            scope: accounts:write, admin
         provider:
           settle:
             token-uri: ${tender.settle.base-url}/oauth2/token
@@ -32,3 +39,8 @@ server:
 tender:
   settle:
     base-url: http://localhost:8080
+  provider:
+    # The card provider simulator (./gradlew :simulator:bootRun) with its default keys.
+    base-url: http://localhost:8090
+    api-key: ${TENDER_PROVIDER_API_KEY:sim-test-key}
+    callback-secret: ${TENDER_PROVIDER_CALLBACK_SECRET:sim-callback-secret}

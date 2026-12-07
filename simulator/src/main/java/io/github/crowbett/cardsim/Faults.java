@@ -30,6 +30,8 @@ class Faults {
     enum Mode {
         /** Answer 503 without acting. */
         FAIL,
+        /** Refuse with a 422 without acting, as an issuer refusing a refund to a closed card does. */
+        REJECT,
         /** Wait, then act and answer. */
         SLOW,
         /** Act, then wait before answering: the caller times out not knowing it succeeded. */
@@ -64,7 +66,9 @@ class Faults {
     }
 
     synchronized Map<Operation, Integer> requests(String card) {
-        return new EnumMap<>(requests.getOrDefault(card, Map.of()));
+        Map<Operation, Integer> counts = new EnumMap<>(Operation.class);
+        counts.putAll(requests.getOrDefault(card, Map.of()));
+        return counts;
     }
 
     /** Counts the request, then runs {@code action} with whatever fault the card has for {@code operation}. */
@@ -75,6 +79,7 @@ class Faults {
         }
         return switch (fault.mode()) {
             case FAIL -> throw new CardsimException(HttpStatus.SERVICE_UNAVAILABLE, "unavailable", "Told to fail");
+            case REJECT -> throw new CardsimException(HttpStatus.UNPROCESSABLE_CONTENT, "rejected", "Told to reject");
             case SLOW -> {
                 sleep(fault.delay());
                 yield action.get();

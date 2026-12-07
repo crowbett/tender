@@ -51,16 +51,18 @@ class ProviderController {
     @PostMapping("/authorizations")
     ResponseEntity<Processor.Authorization> authorize(
             @RequestHeader(IDEMPOTENCY_KEY) @NotBlank String key, @Valid @RequestBody AuthorizeRequest request) {
-        return created(faults.around(
-                request.card(),
-                Operation.AUTHORIZE,
-                () -> processor.authorize(
-                        key,
-                        request.reference(),
+        return created(processor.keyed(
+                key,
+                () -> faults.around(
                         request.card(),
-                        request.amount(),
-                        request.currency(),
-                        request.callbackUrl())));
+                        Operation.AUTHORIZE,
+                        () -> processor.authorize(
+                                key,
+                                request.reference(),
+                                request.card(),
+                                request.amount(),
+                                request.currency(),
+                                request.callbackUrl()))));
     }
 
     @PostMapping("/authorizations/{id}/captures")
@@ -68,14 +70,21 @@ class ProviderController {
             @RequestHeader(IDEMPOTENCY_KEY) @NotBlank String key,
             @PathVariable String id,
             @Valid @RequestBody CaptureRequest request) {
-        return ok(faults.around(
-                processor.find(id).card(), Operation.CAPTURE, () -> processor.capture(key, id, request.amount())));
+        return ok(processor.keyed(
+                key,
+                () -> faults.around(
+                        processor.find(id).card(),
+                        Operation.CAPTURE,
+                        () -> processor.capture(key, id, request.amount()))));
     }
 
     @PostMapping("/authorizations/{id}/voids")
     ResponseEntity<Processor.Authorization> voidAuthorization(
             @RequestHeader(IDEMPOTENCY_KEY) @NotBlank String key, @PathVariable String id) {
-        return ok(faults.around(processor.find(id).card(), Operation.VOID, () -> processor.voidAuthorization(key, id)));
+        return ok(processor.keyed(
+                key,
+                () -> faults.around(
+                        processor.find(id).card(), Operation.VOID, () -> processor.voidAuthorization(key, id))));
     }
 
     @PostMapping("/authorizations/{id}/refunds")
@@ -83,10 +92,12 @@ class ProviderController {
             @RequestHeader(IDEMPOTENCY_KEY) @NotBlank String key,
             @PathVariable String id,
             @Valid @RequestBody RefundRequest request) {
-        return created(faults.around(
-                processor.find(id).card(),
-                Operation.REFUND,
-                () -> processor.refund(key, id, request.reference(), request.amount())));
+        return created(processor.keyed(
+                key,
+                () -> faults.around(
+                        processor.find(id).card(),
+                        Operation.REFUND,
+                        () -> processor.refund(key, id, request.reference(), request.amount()))));
     }
 
     @GetMapping("/authorizations/{id}")

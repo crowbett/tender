@@ -7,11 +7,17 @@ palantir-java-format = "2.103.0"
 errorprone-plugin = "5.2.0"
 errorprone = "2.53.0"
 nullaway = "0.14.4"
+resilience4j = "2.4.0"
+jsr305 = "3.0.2"
 
 [libraries]
 spring-modulith-bom = { module = "org.springframework.modulith:spring-modulith-bom", version.ref = "spring-modulith" }
 errorprone-core = { module = "com.google.errorprone:error_prone_core", version.ref = "errorprone" }
 nullaway = { module = "com.uber.nullaway:nullaway", version.ref = "nullaway" }
+resilience4j-circuitbreaker = { module = "io.github.resilience4j:resilience4j-circuitbreaker", version.ref = "resilience4j" }
+resilience4j-retry = { module = "io.github.resilience4j:resilience4j-retry", version.ref = "resilience4j" }
+# Only so javac can read the JSR-305 meta-annotations on Resilience4j's @Nullable.
+jsr305 = { module = "com.google.code.findbugs:jsr305", version.ref = "jsr305" }
 
 [plugins]
 spring-boot = { id = "org.springframework.boot", version.ref = "spring-boot" }

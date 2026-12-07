@@ -32,7 +32,9 @@ class Payments {
     /** What a request produced, and whether it replayed an earlier request with the same key. */
     record Outcome<T>(T body, boolean replayed) {}
 
-    record Authorize(UUID customerId, long amount, String currency, long timeoutSeconds) {}
+    /** Paid from the wallet {@code customerId} or by the card behind the provider's {@code cardToken}: exactly one. */
+    record Authorize(
+            @Nullable UUID customerId, @Nullable String cardToken, long amount, String currency, long timeoutSeconds) {}
 
     /** The ASCII unit separator, which no key or amount contains, between the parts of a hashed value. */
     private static final String SEPARATOR = String.valueOf((char) 0x1f);
@@ -52,27 +54,43 @@ class Payments {
     }
 
     Outcome<PaymentView> authorize(UUID merchantId, String key, Authorize request) {
-        String hash = fingerprint(
-                "AUTHORIZE", request.customerId(), request.amount(), request.currency(), request.timeoutSeconds());
+        UUID customerId = request.customerId();
+        String cardToken = request.cardToken();
+        if ((customerId == null) == (cardToken == null)) {
+            throw new IllegalArgumentException("a payment is paid by exactly one of a wallet and a card");
+        }
+        // A wallet payment's fingerprint is unchanged from before cards, so keys sent then still replay.
+        String hash = customerId != null
+                ? fingerprint("AUTHORIZE", customerId, request.amount(), request.currency(), request.timeoutSeconds())
+                : fingerprint(
+                        "AUTHORIZE", "CARD", cardToken, request.amount(), request.currency(), request.timeoutSeconds());
         Optional<Outcome<PaymentView>> replay = replay(merchantId, key, hash);
         if (replay.isPresent()) {
             return replay.get();
         }
         Party merchant = parties.merchant(merchantId);
-        Party customer = parties.customer(request.customerId());
-        if (!request.currency().equals(merchant.currency())
-                || !request.currency().equals(customer.currency())) {
-            throw new PaymentExceptions.CurrencyMismatch(request.currency(), merchant.currency(), customer.currency());
+        if (customerId != null) {
+            Party customer = parties.customer(customerId);
+            if (!request.currency().equals(merchant.currency())
+                    || !request.currency().equals(customer.currency())) {
+                throw new PaymentExceptions.CurrencyMismatch(
+                        request.currency(), merchant.currency(), customer.currency());
+            }
+        } else if (!request.currency().equals(merchant.currency())) {
+            throw new PaymentExceptions.CurrencyMismatch(request.currency(), merchant.currency());
         }
         Instant now = clock.instant();
         Payment payment = new Payment(
                 UUID.randomUUID(),
                 merchantId,
-                customer.id(),
+                customerId != null ? PaymentMethod.WALLET : PaymentMethod.CARD,
+                customerId,
+                cardToken,
                 request.amount(),
                 request.currency(),
                 PaymentStatus.AUTHORIZING,
                 request.timeoutSeconds(),
+                null,
                 null,
                 null,
                 null,
@@ -274,6 +292,7 @@ class Payments {
                 Operation.State.PENDING,
                 key,
                 hash,
+                null,
                 null,
                 null,
                 now);

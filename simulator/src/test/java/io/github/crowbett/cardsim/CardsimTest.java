@@ -161,6 +161,45 @@ class CardsimTest {
     }
 
     @Test
+    void aRefusalIsRepeatedForItsKeyButAFailureIsNot() {
+        String card = card();
+        String id = authorize(key(), card, 1_000, null).getBody().get("id").asString();
+        post("/v1/authorizations/" + id + "/captures", key(), Map.of());
+        String refused = key();
+        String failed = key();
+        Map<String, Object> refund = Map.of("reference", "r1", "amount", 100);
+
+        fault(card, "REFUND", "REJECT", 0);
+        assertThat(post("/v1/authorizations/" + id + "/refunds", refused, refund)
+                        .getStatusCode()
+                        .value())
+                .isEqualTo(422);
+        assertThat(post("/v1/authorizations/" + id + "/refunds", refused, refund)
+                        .getStatusCode()
+                        .value())
+                .isEqualTo(422);
+        fault(card, "REFUND", "FAIL", 0);
+        assertThat(post("/v1/authorizations/" + id + "/refunds", failed, refund)
+                        .getStatusCode()
+                        .value())
+                .isEqualTo(503);
+        assertThat(post("/v1/authorizations/" + id + "/refunds", failed, refund)
+                        .getStatusCode()
+                        .value())
+                .isEqualTo(201);
+        assertThat(activity(card).get("refunds").asLong()).isEqualTo(1);
+    }
+
+    @Test
+    void aCardNeverSeenHasNoActivity() {
+        JsonNode activity = activity(card());
+
+        assertThat(activity.get("requests").isEmpty()).isTrue();
+        assertThat(activity.get("authorizations").asLong()).isZero();
+        assertThat(activity.get("refunds").asLong()).isZero();
+    }
+
+    @Test
     void theMerchantApiNeedsTheKey() {
         int status = RestClient.create("http://localhost:" + port)
                 .get()

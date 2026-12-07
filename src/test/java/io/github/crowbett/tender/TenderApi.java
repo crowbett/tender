@@ -93,6 +93,26 @@ public final class TenderApi {
         return authorize(merchant, newKey(), customer, amount);
     }
 
+    /** Asks to pay {@code amount} by {@code card}, a token from the card provider. */
+    public Response authorizeCard(Merchant merchant, String key, String card, long amount) {
+        Map<String, Object> body = Map.of("card", card, "amount", amount, "currency", "USD");
+        return post("/api/v1/payments", merchant.apiKey(), key, body);
+    }
+
+    public Response authorizeCard(Merchant merchant, String card, long amount) {
+        return authorizeCard(merchant, newKey(), card, amount);
+    }
+
+    /** An authorised card payment, failing the test if it was not. */
+    public UUID authorizedByCard(Merchant merchant, String card, long amount) {
+        Response response = authorizeCard(merchant, card, amount);
+        require(response, 201);
+        if (!"AUTHORIZED".equals(response.text("status"))) {
+            throw new AssertionError("expected AUTHORIZED: " + response.body());
+        }
+        return response.id();
+    }
+
     /** An authorised payment, failing the test if it was not. */
     public UUID authorized(Merchant merchant, Customer customer, long amount) {
         Response response = authorize(merchant, customer, amount);

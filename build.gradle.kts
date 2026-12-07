@@ -34,7 +34,17 @@ dependencyManagement {
     }
 }
 
+// The card provider simulator's runnable jar, which the integration tests build into a container image.
+val simulator: Configuration by configurations.creating {
+    isCanBeConsumed = false
+}
+
 dependencies {
+    simulator(project(path = ":simulator", configuration = "bootArchive"))
+    implementation(libs.resilience4j.circuitbreaker)
+    implementation(libs.resilience4j.retry)
+    compileOnly(libs.jsr305)
+    testCompileOnly(libs.jsr305)
     implementation("org.springframework.boot:spring-boot-starter-actuator")
     implementation("org.springframework.boot:spring-boot-starter-flyway")
     implementation("org.springframework.boot:spring-boot-starter-jdbc")
@@ -74,10 +84,26 @@ tasks.withType<JavaCompile>().configureEach {
     }
 }
 
+/** Tells the integration tests where the simulator's jar is, and makes them rerun when it changes. */
+abstract class SimulatorJar : CommandLineArgumentProvider {
+    @get:InputFiles
+    @get:PathSensitive(PathSensitivity.NONE)
+    abstract val jar: ConfigurableFileCollection
+
+    override fun asArguments() = listOf("-Dtender.simulator.jar=" + jar.singleFile.absolutePath)
+}
+
+val simulatorJar = objects.newInstance<SimulatorJar>().apply { jar.from(simulator) }
+
 tasks.test {
     useJUnitPlatform()
     jvmArgs("-XX:+EnableDynamicAgentLoading", "-Xshare:off")
+    jvmArgumentProviders.add(simulatorJar)
     finalizedBy(tasks.jacocoTestReport)
+}
+
+tasks.named<JavaExec>("bootTestRun") {
+    jvmArgumentProviders.add(simulatorJar)
 }
 
 tasks.jacocoTestReport {

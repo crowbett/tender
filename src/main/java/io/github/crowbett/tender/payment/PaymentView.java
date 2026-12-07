@@ -4,11 +4,12 @@ import java.time.Instant;
 import java.util.UUID;
 import org.jspecify.annotations.Nullable;
 
-/** A payment as the API returns it, in minor units of {@code currency}. */
+/** A payment as the API returns it, in minor units of {@code currency}; {@code customerId} only for a wallet. */
 public record PaymentView(
         UUID id,
         UUID merchantId,
-        UUID customerId,
+        PaymentMethod method,
+        @Nullable UUID customerId,
         long amount,
         String currency,
         PaymentStatus status,

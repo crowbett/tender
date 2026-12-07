@@ -1,5 +1,6 @@
 package io.github.crowbett.tender;
 
+import java.nio.file.Path;
 import java.time.Duration;
 import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
@@ -8,13 +9,15 @@ import org.springframework.test.context.DynamicPropertyRegistrar;
 import org.testcontainers.containers.GenericContainer;
 import org.testcontainers.containers.Network;
 import org.testcontainers.containers.wait.strategy.Wait;
+import org.testcontainers.images.builder.ImageFromDockerfile;
 import org.testcontainers.kafka.KafkaContainer;
 import org.testcontainers.postgresql.PostgreSQLContainer;
 import org.testcontainers.utility.DockerImageName;
 
 /**
  * Tender's own Postgres, plus the released settle image it is pinned to and the Postgres and Kafka settle needs. Tender
- * talks to settle only as any client would: over HTTP with its own OAuth2 client, and by reading settle's topics.
+ * talks to settle only as any client would: over HTTP with its own OAuth2 client, and by reading settle's topics. The
+ * card provider is the simulator, built from this repository into an image.
  */
 @TestConfiguration(proxyBeanMethods = false)
 public class TestcontainersConfiguration {
@@ -28,7 +31,11 @@ public class TestcontainersConfiguration {
 
     public static final String BANK_CLIENT_SECRET = "bank-test-secret";
 
+    public static final String PROVIDER_API_KEY = "provider-test-key";
+    public static final String PROVIDER_CALLBACK_SECRET = "provider-test-callback-secret";
+
     private static final String KAFKA_LISTENER = "kafka:19092";
+    private static final int CARDSIM_PORT = 8090;
 
     @Bean
     Network settleNetwork() {
@@ -72,7 +79,7 @@ public class TestcontainersConfiguration {
                 .withEnv("SPRING_DATASOURCE_PASSWORD", "settle")
                 .withEnv("SPRING_KAFKA_BOOTSTRAP_SERVERS", KAFKA_LISTENER)
                 .withEnv("SETTLE_SECURITY_CLIENTS_TENDER_SECRET", TENDER_CLIENT_SECRET)
-                .withEnv("SETTLE_SECURITY_CLIENTS_TENDER_SCOPES", "accounts:read,accounts:write,transfers:write")
+                .withEnv("SETTLE_SECURITY_CLIENTS_TENDER_SCOPES", "accounts:read,accounts:write,transfers:write,admin")
                 .withEnv("SETTLE_SECURITY_CLIENTS_BANK_SECRET", BANK_CLIENT_SECRET)
                 .withEnv("SETTLE_SECURITY_CLIENTS_BANK_SCOPES", "accounts:read,accounts:write,transfers:write,admin")
                 // Expire holds within a second of their timeout, so expiry tests wait briefly.
@@ -80,6 +87,40 @@ public class TestcontainersConfiguration {
                 .waitingFor(Wait.forHttp("/actuator/health/readiness")
                         .forStatusCode(200)
                         .withStartupTimeout(Duration.ofMinutes(2)));
+    }
+
+    /** The simulator's jar, which the build passes in; run the tests through Gradle to get it. */
+    @Bean
+    GenericContainer<?> cardsimContainer() {
+        String jar = System.getProperty("tender.simulator.jar");
+        if (jar == null) {
+            throw new IllegalStateException("tender.simulator.jar is unset: run the tests with ./gradlew test");
+        }
+        var image = new ImageFromDockerfile("tender-cardsim", false)
+                .withFileFromPath("cardsim.jar", Path.of(jar))
+                .withDockerfileFromBuilder(dockerfile -> dockerfile
+                        .from("eclipse-temurin:25-jre")
+                        .copy("cardsim.jar", "/app/cardsim.jar")
+                        .entryPoint("java", "-jar", "/app/cardsim.jar")
+                        .build());
+        return new GenericContainer<>(image)
+                .withExposedPorts(CARDSIM_PORT)
+                .withEnv("CARDSIM_API_KEY", PROVIDER_API_KEY)
+                .withEnv("CARDSIM_CALLBACK_SECRET", PROVIDER_CALLBACK_SECRET)
+                .waitingFor(Wait.forHttp("/actuator/health").forStatusCode(200));
+    }
+
+    public static String cardsimBaseUrl(GenericContainer<?> cardsimContainer) {
+        return "http://" + cardsimContainer.getHost() + ":" + cardsimContainer.getMappedPort(CARDSIM_PORT);
+    }
+
+    @Bean
+    DynamicPropertyRegistrar providerProperties(GenericContainer<?> cardsimContainer) {
+        return registry -> {
+            registry.add("tender.provider.base-url", () -> cardsimBaseUrl(cardsimContainer));
+            registry.add("tender.provider.api-key", () -> PROVIDER_API_KEY);
+            registry.add("tender.provider.callback-secret", () -> PROVIDER_CALLBACK_SECRET);
+        };
     }
 
     static String settleBaseUrl(GenericContainer<?> settleContainer) {
@@ -91,6 +132,9 @@ public class TestcontainersConfiguration {
         return registry -> {
             registry.add("tender.settle.base-url", () -> settleBaseUrl(settleContainer));
             registry.add("spring.security.oauth2.client.registration.settle.client-secret", () -> TENDER_CLIENT_SECRET);
+            registry.add(
+                    "spring.security.oauth2.client.registration.settle-admin.client-secret",
+                    () -> TENDER_CLIENT_SECRET);
         };
     }
 }

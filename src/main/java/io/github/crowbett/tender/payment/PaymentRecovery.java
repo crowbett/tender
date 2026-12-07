@@ -17,9 +17,10 @@ import org.springframework.transaction.support.TransactionTemplate;
  * or settle did not answer, after the intent was saved. Running it again repeats the settle call with the same key, so
  * settle either acts now or replays what it already did; either way the money moves once.
  *
- * <p>Also expires authorised payments whose hold is past its expiry with no settle call in flight, in case settle's
- * expiry event never arrived or arrived before tender knew the hold. Settle refuses to post a hold once it has expired,
- * and nothing in flight means no capture can still succeed, so the payment can only end EXPIRED.
+ * <p>Also expires authorised payments whose hold, or card authorisation, is past its expiry with no call in flight, in
+ * case settle's expiry event never arrived or arrived before tender knew the hold. Settle and the card provider refuse to
+ * capture once an authorisation has expired, and nothing in flight means no capture can still succeed, so the payment
+ * can only end EXPIRED.
  */
 @Component
 class PaymentRecovery {

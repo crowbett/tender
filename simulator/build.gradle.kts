@@ -57,9 +57,17 @@ tasks.test {
     jvmArgs("-XX:+EnableDynamicAgentLoading", "-Xshare:off")
 }
 
-// Tender's tests copy the jar into an image; a plain jar beside it would only confuse which one to use.
+// Tender's tests copy the runnable jar into an image; a plain jar beside it would only confuse which one to use.
 tasks.jar {
     enabled = false
+}
+
+val bootArchive: Configuration by configurations.creating {
+    isCanBeResolved = false
+}
+
+artifacts {
+    add(bootArchive.name, tasks.bootJar)
 }
 
 spotless {

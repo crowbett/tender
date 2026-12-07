@@ -5,8 +5,8 @@ import java.util.UUID;
 import org.jspecify.annotations.Nullable;
 
 /**
- * One settle call a payment needs, recorded before it is made. {@code settleKey} is the idempotency key settle sees,
- * derived from the merchant's key, so repeating a PENDING operation repeats the same call.
+ * One step a payment needs, recorded before its calls are made. {@code settleKey} is the idempotency key settle and the
+ * card provider both see, derived from the merchant's key, so repeating a PENDING operation repeats the same calls.
  */
 record Operation(
         UUID id,
@@ -19,6 +19,7 @@ record Operation(
         String idempotencyKey,
         String requestHash,
         @Nullable UUID settleTransferId,
+        @Nullable String providerReference,
         @Nullable String failure,
         Instant createdAt) {
 

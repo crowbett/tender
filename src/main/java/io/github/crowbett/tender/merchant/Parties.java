@@ -10,6 +10,7 @@ import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.UUID;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Component;
@@ -61,6 +62,30 @@ public class Parties {
 
     public Party customer(UUID id) {
         return find("customer", id);
+    }
+
+    /**
+     * Tender's card clearing account in settle for {@code currency}, opened the first time it is needed. Two callers
+     * racing to open it each open a settle account, but only one is recorded and used; the other stays empty.
+     */
+    public UUID clearingAccount(String currency) {
+        return findClearingAccount(currency).orElseGet(() -> {
+            SettleAccount account = settle.openSystemAccount("clearing:card:" + currency, currency);
+            jdbc.sql("""
+                            insert into clearing_account (currency, settle_account_id, created_at) values (?, ?, ?)
+                            on conflict (currency) do nothing
+                            """)
+                    .params(currency, account.id(), clock.instant().atOffset(ZoneOffset.UTC))
+                    .update();
+            return findClearingAccount(currency).orElseThrow();
+        });
+    }
+
+    private Optional<UUID> findClearingAccount(String currency) {
+        return jdbc.sql("select settle_account_id from clearing_account where currency = ?")
+                .param(currency)
+                .query((rs, row) -> rs.getObject("settle_account_id", UUID.class))
+                .optional();
     }
 
     /** What a wallet customer can spend: its settle balance less what payments hold. */

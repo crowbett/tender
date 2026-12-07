@@ -4,11 +4,13 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import io.github.crowbett.tender.IntegrationTest;
+import java.sql.Types;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
+import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.dao.DataAccessException;
@@ -93,6 +95,37 @@ class PaymentSchemaTest {
     }
 
     @Test
+    void aPaymentIsPaidByExactlyOneOfAWalletAndACard() {
+        UUID payment = paymentIn(PaymentStatus.AUTHORIZING);
+
+        assertThatThrownBy(() -> jdbc.sql("update payment set card_token = 'tok_x' where id = ?")
+                        .param(payment)
+                        .update())
+                .hasMessageContaining("cannot change what it is");
+        assertThatThrownBy(() -> insertCardPayment(UUID.randomUUID(), UUID.randomUUID()))
+                .hasMessageContaining("payment_paid_by_one");
+    }
+
+    @Test
+    void aCardPaymentIsAuthorisedOnlyWithTheProvidersAuthorisationAndKeepsIt() {
+        UUID payment = UUID.randomUUID();
+        insertCardPayment(payment, null);
+
+        assertThatThrownBy(() -> jdbc.sql("update payment set status = 'AUTHORIZED', expires_at = now() where id = ?")
+                        .param(payment)
+                        .update())
+                .hasMessageContaining("payment_hold_known_once_authorized");
+        jdbc.sql("""
+                        update payment set status = 'AUTHORIZED', expires_at = now(), provider_authorization_id = ?
+                        where id = ?
+                        """).params("auth_" + payment, payment).update();
+        assertThatThrownBy(() -> jdbc.sql("update payment set provider_authorization_id = 'auth_other' where id = ?")
+                        .param(payment)
+                        .update())
+                .hasMessageContaining("cannot change what it is");
+    }
+
+    @Test
     void aPaymentStartsAuthorizing() {
         assertThatThrownBy(() -> insertPayment(UUID.randomUUID(), "AUTHORIZED"))
                 .hasMessageContaining("must start AUTHORIZING");
@@ -156,11 +189,37 @@ class PaymentSchemaTest {
                 .params(customer, UUID.randomUUID(), NOW)
                 .update();
         jdbc.sql("""
-                        insert into payment (id, merchant_id, customer_id, amount, currency, status, timeout_seconds,
-                            created_at, updated_at)
-                        values (?, ?, ?, ?, 'USD', ?, 60, ?, ?)
+                        insert into payment (id, merchant_id, method, customer_id, amount, currency, status,
+                            timeout_seconds, created_at, updated_at)
+                        values (?, ?, 'WALLET', ?, ?, 'USD', ?, 60, ?, ?)
                         """)
                 .params(payment, merchant, customer, AMOUNT, status, NOW, NOW)
+                .update();
+    }
+
+    /** A card payment, which also names a wallet if {@code customer} is set. */
+    private void insertCardPayment(UUID payment, @Nullable UUID customer) {
+        UUID merchant = UUID.randomUUID();
+        jdbc.sql(
+                        "insert into merchant (id, name, currency, settle_account_id, created_at) values (?, 'm', 'USD', ?, ?)")
+                .params(merchant, UUID.randomUUID(), NOW)
+                .update();
+        if (customer != null) {
+            jdbc.sql(
+                            "insert into customer (id, name, currency, settle_account_id, created_at) values (?, 'c', 'USD', ?, ?)")
+                    .params(customer, UUID.randomUUID(), NOW)
+                    .update();
+        }
+        jdbc.sql("""
+                        insert into payment (id, merchant_id, method, customer_id, card_token, amount, currency, status,
+                            timeout_seconds, created_at, updated_at)
+                        values (:id, :merchant, 'CARD', :customer, 'tok_test', :amount, 'USD', 'AUTHORIZING', 60, :at, :at)
+                        """)
+                .param("id", payment)
+                .param("merchant", merchant)
+                .param("customer", customer, Types.OTHER)
+                .param("amount", AMOUNT)
+                .param("at", NOW)
                 .update();
     }
 

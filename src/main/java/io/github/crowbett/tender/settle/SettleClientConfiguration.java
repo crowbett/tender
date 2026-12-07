@@ -19,9 +19,10 @@ import org.springframework.web.service.invoker.HttpServiceProxyFactory;
 import tools.jackson.databind.json.JsonMapper;
 
 /**
- * The client for settle's API: a {@link SettleApi} proxy over a RestClient that fetches and caches a client-credentials
- * token, sends it with every call, and turns error responses into {@link SettleRejectedException} or {@link
- * SettleUnavailableException}.
+ * The clients for settle's API: {@link SettleApi} proxies over RestClients that fetch and cache a client-credentials
+ * token, send it with every call, and turn error responses into {@link SettleRejectedException} or {@link
+ * SettleUnavailableException}. One uses the everyday registration; the other, for opening SYSTEM accounts only, asks
+ * for the admin scope as well, so no other call carries it.
  */
 @Configuration(proxyBeanMethods = false)
 @EnableConfigurationProperties(SettleProperties.class)
@@ -41,16 +42,37 @@ class SettleClientConfiguration {
             ClientRegistrationRepository registrations,
             OAuth2AuthorizedClientService authorizedClients,
             JsonMapper json) {
+        return client(builder, properties, properties.registrationId(), registrations, authorizedClients, json);
+    }
+
+    @Bean
+    SettleApi settleAdminApi(
+            RestClient.Builder builder,
+            SettleProperties properties,
+            ClientRegistrationRepository registrations,
+            OAuth2AuthorizedClientService authorizedClients,
+            JsonMapper json) {
+        return client(builder, properties, properties.adminRegistrationId(), registrations, authorizedClients, json);
+    }
+
+    private static SettleApi client(
+            RestClient.Builder builder,
+            SettleProperties properties,
+            String registrationId,
+            ClientRegistrationRepository registrations,
+            OAuth2AuthorizedClientService authorizedClients,
+            JsonMapper json) {
         // Works outside a web request, unlike the servlet manager: the recovery job and the listener have none.
         var manager = new AuthorizedClientServiceOAuth2AuthorizedClientManager(registrations, authorizedClients);
         var oauth = new OAuth2ClientHttpRequestInterceptor(manager);
-        oauth.setClientRegistrationIdResolver(request -> properties.registrationId());
+        oauth.setClientRegistrationIdResolver(request -> registrationId);
         oauth.setPrincipalResolver(request -> TENDER);
         // A 401 or 403 from settle drops the cached token, so the next call fetches a fresh one.
         oauth.setAuthorizationFailureHandler(
                 OAuth2ClientHttpRequestInterceptor.authorizationFailureHandler(authorizedClients));
         SettleErrors errors = new SettleErrors(json);
-        RestClient client = builder.baseUrl(properties.baseUrl().toString())
+        RestClient client = builder.clone()
+                .baseUrl(properties.baseUrl().toString())
                 .requestFactory(ClientHttpRequestFactoryBuilder.jdk()
                         .build(HttpClientSettings.defaults()
                                 .withTimeouts(properties.connectTimeout(), properties.readTimeout())))

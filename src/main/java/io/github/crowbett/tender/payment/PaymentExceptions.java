@@ -100,6 +100,10 @@ final class PaymentExceptions {
                     ProblemType.CURRENCY_MISMATCH,
                     "Payment in " + requested + " between a merchant in " + merchant + " and a wallet in " + customer);
         }
+
+        CurrencyMismatch(String requested, String merchant) {
+            super(ProblemType.CURRENCY_MISMATCH, "Payment in " + requested + " to a merchant in " + merchant);
+        }
     }
 
     /**

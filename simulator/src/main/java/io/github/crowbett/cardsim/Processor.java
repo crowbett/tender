@@ -8,14 +8,15 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.function.Supplier;
 import org.jspecify.annotations.Nullable;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Component;
 
 /**
  * The provider's book of authorisations and refunds, in memory. Every write takes an idempotency key: a repeat with the
- * same request returns the first answer, a repeat with a different one is refused. Cards whose token starts with
- * {@code tok_decline} are declined; every other card is approved.
+ * same request returns the first answer, a refusal included, and a repeat with a different one is refused. Cards whose
+ * token starts with {@code tok_decline} are declined; every other card is approved.
  */
 @Component
 class Processor {
@@ -71,6 +72,7 @@ class Processor {
     private final Map<String, Authorization> authorizations = new HashMap<>();
     private final Map<String, Refund> refunds = new HashMap<>();
     private final Map<String, Remembered> idempotency = new HashMap<>();
+    private final Map<String, CardsimException> refusals = new HashMap<>();
     private final Callbacks callbacks;
     private final CardsimProperties properties;
     private final Clock clock;
@@ -239,6 +241,30 @@ class Processor {
     private Authorization save(Authorization authorization) {
         authorizations.put(authorization.id(), authorization);
         return authorization;
+    }
+
+    /**
+     * Runs a keyed write, remembering a definite refusal (a 4xx) so a repeat with the key is refused the same way, as
+     * real providers replay a stored error. A 5xx is not remembered: the write did not happen and may be tried again.
+     */
+    <T> T keyed(String key, Supplier<T> write) {
+        CardsimException refused;
+        synchronized (this) {
+            refused = refusals.get(key);
+        }
+        if (refused != null) {
+            throw refused;
+        }
+        try {
+            return write.get();
+        } catch (CardsimException e) {
+            if (e.getStatusCode().is4xxClientError() && !e.is("idempotency-key-reused")) {
+                synchronized (this) {
+                    refusals.putIfAbsent(key, e);
+                }
+            }
+            throw e;
+        }
     }
 
     private <T> Optional<Answer<T>> replay(String key, String fingerprint, Class<T> type) {

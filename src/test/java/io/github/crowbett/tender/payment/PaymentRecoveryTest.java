@@ -118,12 +118,10 @@ class PaymentRecoveryTest {
         Payment stored = store.find(payment).orElseThrow();
 
         // Had the first answer been lost, recovery would make this call again with the operation's key.
-        OperationRunner.SettleOutcome outcome = runner.call(authorize, stored);
+        OperationRunner.CallOutcome outcome = runner.call(authorize, stored);
 
-        assertThat(outcome).isInstanceOf(OperationRunner.SettleOutcome.Succeeded.class);
-        assertThat(((OperationRunner.SettleOutcome.Succeeded) outcome)
-                        .transfer()
-                        .id())
+        assertThat(outcome).isInstanceOf(OperationRunner.CallOutcome.Succeeded.class);
+        assertThat(((OperationRunner.CallOutcome.Succeeded) outcome).settleTransferId())
                 .isEqualTo(stored.settlePendingId());
         assertThat(settle.account(customer.settleAccountId()).availableBalance())
                 .isEqualTo(4_000);
@@ -211,9 +209,9 @@ class PaymentRecoveryTest {
     private void crashAfterSettleAnswers(
             Merchant merchant, UUID paymentId, Operation.Kind kind, long amount, String key, Instant leaseUntil) {
         Operation operation = record(merchant, paymentId, kind, amount, key, leaseUntil);
-        OperationRunner.SettleOutcome answer =
+        OperationRunner.CallOutcome answer =
                 runner.call(operation, store.find(paymentId).orElseThrow());
-        assertThat(answer).isInstanceOf(OperationRunner.SettleOutcome.Succeeded.class);
+        assertThat(answer).isInstanceOf(OperationRunner.CallOutcome.Succeeded.class);
     }
 
     /** Records an operation as a request would, under the payment's lock, without calling settle. */
@@ -231,6 +229,7 @@ class PaymentRecoveryTest {
                     Operation.State.PENDING,
                     key,
                     fingerprint(kind, paymentId, amount),
+                    null,
                     null,
                     null,
                     clock.instant());

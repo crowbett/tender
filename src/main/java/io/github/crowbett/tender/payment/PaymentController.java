@@ -2,9 +2,9 @@ package io.github.crowbett.tender.payment;
 
 import io.github.crowbett.tender.security.Caller;
 import jakarta.validation.Valid;
+import jakarta.validation.constraints.AssertTrue;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.NotBlank;
-import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Positive;
 import jakarta.validation.constraints.Size;
@@ -46,8 +46,15 @@ class PaymentController {
         this.store = store;
     }
 
+    /**
+     * Paid from a wallet ({@code customerId}) or by card ({@code card}, a token from the card provider): exactly one. A
+     * card authorisation lasts as long as the provider keeps it, so {@code timeoutSeconds} applies to wallets only.
+     */
     record AuthorizeRequest(
-            @NotNull UUID customerId,
+            @Nullable UUID customerId,
+
+            @Nullable @Size(min = 1, max = 100) @Pattern(regexp = "[A-Za-z0-9_]+", message = "must be a card token") String card,
+
             @Positive long amount,
 
             @NotBlank @Pattern(regexp = "[A-Z]{3}", message = "must be an ISO 4217 code") String currency,
@@ -55,6 +62,10 @@ class PaymentController {
             @Positive @Max(MAX_TIMEOUT_SECONDS) @Nullable Long timeoutSeconds) {
 
         static final long DEFAULT_TIMEOUT_SECONDS = 7L * 24 * 60 * 60;
+
+        @AssertTrue(message = "give exactly one of customerId and card") boolean isPaidOneWay() {
+            return (customerId == null) != (card == null);
+        }
     }
 
     record CaptureRequest(@Positive @Nullable Long amount) {}
@@ -72,7 +83,8 @@ class PaymentController {
         Payments.Outcome<PaymentView> outcome = payments.authorize(
                 caller.merchant(),
                 key,
-                new Payments.Authorize(request.customerId(), request.amount(), request.currency(), timeout));
+                new Payments.Authorize(
+                        request.customerId(), request.card(), request.amount(), request.currency(), timeout));
         return respond(
                 outcome,
                 HttpStatus.CREATED,

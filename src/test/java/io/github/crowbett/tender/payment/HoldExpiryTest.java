@@ -125,6 +125,7 @@ class HoldExpiryTest {
                         "h",
                         null,
                         null,
+                        null,
                         clock.instant()),
                 clock.instant().plusSeconds(60)));
 
