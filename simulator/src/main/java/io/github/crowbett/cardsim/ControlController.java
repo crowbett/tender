@@ -14,10 +14,14 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 
-/** Test controls: tell a card to misbehave, see what a card was asked to do, and expire an authorisation. */
+/**
+ * Test controls: tell a card to misbehave, see what a card was asked to do, expire an authorisation, and cut a
+ * settlement file now.
+ */
 @RestController
 @RequestMapping("/sim")
 class ControlController {
@@ -34,12 +38,29 @@ class ControlController {
     /** What a card was asked to do: requests received per operation, and authorisations and refunds made. */
     record CardActivity(Map<Faults.Operation, Integer> requests, long authorizations, long refunds) {}
 
+    record SettlementFaultRequest(@NotNull Faults.SettlementFault fault) {}
+
     private final Faults faults;
     private final Processor processor;
+    private final Settlements settlements;
 
-    ControlController(Faults faults, Processor processor) {
+    ControlController(Faults faults, Processor processor, Settlements settlements) {
         this.faults = faults;
         this.processor = processor;
+        this.settlements = settlements;
+    }
+
+    /** Cuts a settlement file of everything unsettled in {@code currency} now, as the provider does each day. */
+    @PostMapping("/settlements")
+    @ResponseStatus(HttpStatus.CREATED)
+    Settlements.Summary settle(@RequestParam String currency) {
+        return settlements.cut(currency);
+    }
+
+    @PutMapping("/cards/{card}/settlement-fault")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    void settlementFault(@PathVariable String card, @Valid @RequestBody SettlementFaultRequest request) {
+        faults.settlement(card, request.fault());
     }
 
     @PostMapping("/cards/{card}/faults")

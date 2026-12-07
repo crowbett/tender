@@ -40,6 +40,16 @@ class Faults {
 
     record Fault(Operation operation, Mode mode, Duration delay, int times) {}
 
+    /** What goes wrong with a card's lines in the next settlement file for their currency. */
+    enum SettlementFault {
+        /** Leave them out: they wait for the file after. */
+        OMIT,
+        /** Pay one minor unit more than happened. */
+        MISSTATE,
+        /** Put each in twice. */
+        DUPLICATE
+    }
+
     /** How callbacks for a card are delivered: twice each, and after a delay. */
     record CallbackMode(boolean duplicate, Duration delay) {
         static final CallbackMode NORMAL = new CallbackMode(false, Duration.ZERO);
@@ -48,6 +58,7 @@ class Faults {
     private final Map<String, List<Fault>> faults = new HashMap<>();
     private final Map<String, CallbackMode> callbackModes = new HashMap<>();
     private final Map<String, Map<Operation, Integer>> requests = new HashMap<>();
+    private final Map<String, SettlementFault> settlementFaults = new HashMap<>();
 
     synchronized void add(String card, Fault fault) {
         faults.computeIfAbsent(card, c -> new ArrayList<>()).add(fault);
@@ -63,6 +74,15 @@ class Faults {
 
     synchronized CallbackMode callbacks(String card) {
         return callbackModes.getOrDefault(card, CallbackMode.NORMAL);
+    }
+
+    synchronized void settlement(String card, SettlementFault fault) {
+        settlementFaults.put(card, fault);
+    }
+
+    /** The card's settlement fault, if it has one, now used up. */
+    synchronized @Nullable SettlementFault takeSettlement(String card) {
+        return settlementFaults.remove(card);
     }
 
     synchronized Map<Operation, Integer> requests(String card) {

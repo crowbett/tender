@@ -12,6 +12,9 @@ proven by a test that fails when the code is broken, and performance numbers onl
 - **Two kinds of caller.** Merchants use API keys: a public prefix plus a secret stored only as a SHA-256 hash, scoped
   and rotatable, the usual shape for a payments API. Tender itself is an OAuth2 client-credentials client of settle,
   with tokens cached until they expire.
+- **Settlement files without Spring Batch.** A file is imported in one transaction keyed by the provider's file id, and
+  its settle postings follow the operation pattern (recorded first, keyed, finished by recovery). Batch's chunked
+  restarts would only matter for files too large for one transaction.
 
 ## T1: wallet payments and the payment lifecycle (done; runs on settle v0.2.1)
 - [x] Merchants and customers are mapped to settle accounts.
@@ -68,3 +71,24 @@ proven by a test that fails when the code is broken, and performance numbers onl
 - [x] A `v*` tag runs the gate, smoke-tests the image natively on amd64 and arm64 (a traced payment through the
   compose stack) and publishes `ghcr.io/crowbett/tender:<version>`. A `v0.1.0` attempt published nothing (its
   build also ran the simulator's image build under the same name, and the two collided), so its tag was removed.
+
+## T5: settlement, reconciliation and payouts
+Card money reaches tender days after capture, less the provider's fees, in a settlement file. Until then the merchant's
+balance in settle is backed only by the clearing account's claim on the network. T5 closes that loop.
+- [x] The simulator settles: it cuts a settlement file per currency (each capture and refund once, with the provider's
+  fee per capture) and serves it over its API, with control totals. Per card it can leave a line out until the next
+  file, misstate its amount, or repeat it.
+- [ ] Tender imports each file once, by the provider's file id, and matches every line to the capture or refund it
+  recorded. In settle, the network pays the file's net into clearing and a provider-fees account covers the fees, so a
+  clean file brings clearing back to what is still unsettled. Fees are tender's cost; merchant pricing is out of scope.
+- [ ] Anything that does not match becomes a discrepancy for an operator: a line tender never made, a misstated amount,
+  a repeated line, or a capture no file has settled by the grace period. A late line closes its own discrepancy; the
+  rest are written off to an adjustments account. A reconciliation report shows clearing's balance in settle beside
+  what tender's records say it should be.
+- [ ] Payouts: a scheduled run pays each merchant, once per day, its available balance less card money the network has
+  not settled yet, from the merchant's settle account to a payouts account. A payout is recorded before its settle call
+  and keyed from its id; one that settle refuses (a refund got there first) fails and the next run recomputes it. A
+  `payout.paid` webhook tells the merchant.
+- [ ] Done when: tests show a clean file leaves the report at zero difference, importing a file again changes nothing,
+  a file posted while settle is cut off finishes once by recovery, each discrepancy kind is found and resolved, and a
+  payout never runs twice nor pays out unsettled card money.

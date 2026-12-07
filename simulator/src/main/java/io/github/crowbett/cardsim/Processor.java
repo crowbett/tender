@@ -16,7 +16,8 @@ import org.springframework.stereotype.Component;
 /**
  * The provider's book of authorisations and refunds, in memory. Every write takes an idempotency key: a repeat with the
  * same request returns the first answer, a refusal included, and a repeat with a different one is refused. Cards whose
- * token starts with {@code tok_decline} are declined; every other card is approved.
+ * token starts with {@code tok_decline} are declined; every other card is approved. Each capture and refund also waits
+ * in {@link Settlements} for the next settlement file.
  */
 @Component
 class Processor {
@@ -74,11 +75,13 @@ class Processor {
     private final Map<String, Remembered> idempotency = new HashMap<>();
     private final Map<String, CardsimException> refusals = new HashMap<>();
     private final Callbacks callbacks;
+    private final Settlements settlements;
     private final CardsimProperties properties;
     private final Clock clock;
 
-    Processor(Callbacks callbacks, CardsimProperties properties, Clock clock) {
+    Processor(Callbacks callbacks, Settlements settlements, CardsimProperties properties, Clock clock) {
         this.callbacks = callbacks;
+        this.settlements = settlements;
         this.properties = properties;
         this.clock = clock;
     }
@@ -127,6 +130,7 @@ class Processor {
                     "Cannot capture " + captured + " of " + authorization.amount());
         }
         Authorization moved = save(authorization.moved(Status.CAPTURED, captured, 0));
+        settlements.captured(moved, clock.instant());
         remember(key, fingerprint, moved);
         callbacks.send(moved, "authorization.captured", null);
         return new Answer<>(moved, false);
@@ -164,6 +168,7 @@ class Processor {
         Authorization moved = save(authorization.moved(Status.CAPTURED, authorization.capturedAmount(), refunded));
         Refund refund = new Refund(UUID.randomUUID().toString(), id, reference, amount, clock.instant());
         refunds.put(refund.id(), refund);
+        settlements.refunded(moved, refund);
         remember(key, fingerprint, refund);
         callbacks.send(moved, "refund.succeeded", refund);
         return new Answer<>(refund, false);

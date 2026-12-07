@@ -1,9 +1,9 @@
 import net.ltgt.gradle.errorprone.CheckSeverity
 import net.ltgt.gradle.errorprone.errorprone
 
-// A card provider simulator: authorises, captures, voids and refunds test cards over HTTP, signs its callbacks, and
-// can be told to be slow, fail, time out after acting or call back twice. Tender's integration tests run it as a
-// container built from this jar; it is never deployed.
+// A card provider simulator: authorises, captures, voids and refunds test cards over HTTP, signs its callbacks, cuts
+// settlement files, and can be told to be slow, fail, time out after acting, call back twice or misreport a card in a
+// settlement file. Tender's integration tests run it as a container built from this jar; it is never deployed.
 // The root project puts these plugins on the classpath, at the versions in gradle/libs.versions.toml.
 plugins {
     java
@@ -32,6 +32,7 @@ dependencies {
     implementation("org.springframework.boot:spring-boot-starter-restclient")
     implementation("org.springframework.boot:spring-boot-starter-validation")
     implementation("org.springframework.boot:spring-boot-starter-webmvc")
+    implementation("tools.jackson.dataformat:jackson-dataformat-csv")
 
     testImplementation("org.springframework.boot:spring-boot-starter-webmvc-test")
     testRuntimeOnly("org.junit.platform:junit-platform-launcher")

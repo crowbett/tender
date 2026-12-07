@@ -42,10 +42,12 @@ class ProviderController {
 
     private final Processor processor;
     private final Faults faults;
+    private final Settlements settlements;
 
-    ProviderController(Processor processor, Faults faults) {
+    ProviderController(Processor processor, Faults faults, Settlements settlements) {
         this.processor = processor;
         this.faults = faults;
+        this.settlements = settlements;
     }
 
     @PostMapping("/authorizations")
@@ -117,6 +119,29 @@ class ProviderController {
     @GetMapping("/refunds")
     List<Processor.Refund> refundsByReference(@RequestParam String reference) {
         return processor.refundsByReference(reference);
+    }
+
+    /** Settlement files cut for {@code currency} with their control totals, oldest first; after {@code after} if given. */
+    @GetMapping("/settlement-files")
+    List<Settlements.Summary> settlementFiles(@RequestParam String currency, @RequestParam @Nullable String after) {
+        List<Settlements.Summary> files = settlements.files(currency);
+        if (after == null) {
+            return files;
+        }
+        for (int i = 0; i < files.size(); i++) {
+            if (files.get(i).id().equals(after)) {
+                return files.subList(i + 1, files.size());
+            }
+        }
+        throw new CardsimException(
+                HttpStatus.NOT_FOUND, "not-found", "No settlement file " + after + " in " + currency);
+    }
+
+    @GetMapping(value = "/settlement-files/{id}", produces = "text/csv")
+    String settlementFile(@PathVariable String id) {
+        return settlements
+                .csv(id)
+                .orElseThrow(() -> new CardsimException(HttpStatus.NOT_FOUND, "not-found", "No settlement file " + id));
     }
 
     private static <T> ResponseEntity<T> created(Processor.Answer<T> answer) {
