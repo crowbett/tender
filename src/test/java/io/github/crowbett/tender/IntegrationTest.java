@@ -18,8 +18,6 @@ import org.springframework.context.annotation.Import;
         properties = {
             "tender.scheduling.enabled=false",
             "tender.recovery.grace=PT0S",
-            // The settle image is amd64; under emulation its first answers are slow.
-            "tender.settle.read-timeout=10s",
             "tender.security.operator-key=" + TenderApi.OPERATOR_KEY
         })
 @AutoConfigureMockMvc

@@ -20,7 +20,7 @@ import org.testcontainers.utility.DockerImageName;
 public class TestcontainersConfiguration {
 
     /** The settle release tender is tested against. Bumping it is the contract check. */
-    public static final String SETTLE_IMAGE = "ghcr.io/crowbett/settle:0.2.0";
+    public static final String SETTLE_IMAGE = "ghcr.io/crowbett/settle:0.2.1";
 
     public static final String TENDER_CLIENT_SECRET = "tender-test-secret";
     /** A second settle client standing in for a bank, to fund wallets: tender itself cannot mint money. */
@@ -79,8 +79,7 @@ public class TestcontainersConfiguration {
                 .withEnv("SETTLE_PENDING_TRANSFERS_EXPIRY_INTERVAL", "PT0.5S")
                 .waitingFor(Wait.forHttp("/actuator/health/readiness")
                         .forStatusCode(200)
-                        // The image is amd64; on an arm machine it starts under emulation.
-                        .withStartupTimeout(Duration.ofMinutes(4)));
+                        .withStartupTimeout(Duration.ofMinutes(2)));
     }
 
     static String settleBaseUrl(GenericContainer<?> settleContainer) {

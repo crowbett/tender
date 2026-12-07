@@ -13,7 +13,7 @@ proven by a test that fails when the code is broken, and performance numbers onl
   and rotatable, the usual shape for a payments API. Tender itself is an OAuth2 client-credentials client of settle,
   with tokens cached until they expire.
 
-## T1: wallet payments and the payment lifecycle (done, on settle v0.2.0)
+## T1: wallet payments and the payment lifecycle (done; runs on settle v0.2.1)
 - [x] Merchants and customers are mapped to settle accounts.
 - [x] A payment is a state machine (authorized, captured, voided, expired, declined), with refunds as separate records.
   Transitions are enforced in code and by a Postgres trigger, as settle guards its own invariants.
@@ -27,8 +27,9 @@ proven by a test that fails when the code is broken, and performance numbers onl
   the amount captured (Postgres constraint).
 - [x] Expiry: settle's `settle.pending-transfers` events expire payments, and a sweep expires any authorised payment
   whose hold outlived its timeout with no settle call in flight, in case the event never arrived.
-- [x] One settle call per operation at a time: a lease on the operation, because settle refuses (rather than replays)
-  a second call with the same key while the first is still running. Duplicates get `409 request-in-progress`.
+- [x] One settle call per operation at a time: a lease on the operation. Settle 0.2.0 could refuse, rather than
+  replay, a second call with the same key while the first was running; tender found it and settle 0.2.1 fixed it, but
+  tender keeps its own guarantee. Duplicates get `409 request-in-progress`.
 - [x] Done when: tests cover every legal and illegal transition, racing capture and cancel, partial capture, refund
   caps, and a process that fails between settle's answer and tender's commit yet still moves the money once.
 

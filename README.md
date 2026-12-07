@@ -25,7 +25,7 @@ is [docs/roadmap.md](docs/roadmap.md).
 - **Two kinds of caller.** Merchants and operators use API keys (a public prefix plus a secret stored only as its
   SHA-256 hash); tender calls settle as an OAuth2 client-credentials client with a cached token.
 - **A pinned contract.** Tender never reads settle's database. Integration tests run the released
-  `ghcr.io/crowbett/settle:0.2.0` image, with its own Postgres and Kafka, through Testcontainers.
+  `ghcr.io/crowbett/settle:0.2.1` image, with its own Postgres and Kafka, through Testcontainers.
 
 ## API
 
@@ -45,7 +45,7 @@ RFC 9457 problem details. Amounts are integers in minor units.
 Needs JDK 25 (`mise install`) and Docker.
 
 ```sh
-./gradlew bootTestRun   # tender on :8081, with settle 0.2.0, Postgres and Kafka in containers
+./gradlew bootTestRun   # tender on :8081, with settle 0.2.1, Postgres and Kafka in containers
 curl -X POST localhost:8081/api/v1/merchants -H 'Authorization: Bearer tk_demooperator_demo-operator-secret' \
   -H 'Content-Type: application/json' -d '{"name":"shop","currency":"USD"}'
 ```

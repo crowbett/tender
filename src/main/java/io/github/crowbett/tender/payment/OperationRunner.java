@@ -23,9 +23,10 @@ import org.springframework.transaction.support.TransactionTemplate;
  * part of tender's transaction. If tender stops between them, the operation stays PENDING and running it again makes
  * the same call with the same key, which settle answers by replaying its first answer, so money moves once.
  *
- * <p>Only the holder of an operation's lease calls settle. Settle replays a finished call, but a second call with the
- * same key while the first is still running can be refused (insufficient funds, or a hold already resolved by the
- * first), and recording that refusal would contradict what settle did. The lease outlasts the client's timeouts.
+ * <p>Only the holder of an operation's lease calls settle, so tender never has two calls with one key in flight. Settle
+ * 0.2.0 could refuse the second of two such calls (insufficient funds, or a hold already resolved by the first) rather
+ * than replay it, and recording that refusal would contradict what settle did; 0.2.1 replays it, but tender keeps its
+ * own guarantee rather than lean on that. The lease outlasts the client's timeouts.
  */
 @Component
 class OperationRunner {
