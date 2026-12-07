@@ -47,7 +47,8 @@ jobs:
       - uses: gradle/actions/setup-gradle@v6
       - name: Derive the version from the tag
         run: echo "VERSION=${GITHUB_REF_NAME#v}" >> "$GITHUB_ENV"
-      - run: ./gradlew bootBuildImage -PreleaseVersion="$VERSION" --imageName="$IMAGE:$VERSION-${{ matrix.arch }}"
+      # The root project's task only: a bare bootBuildImage would also build the simulator under the same name.
+      - run: ./gradlew :bootBuildImage -PreleaseVersion="$VERSION" --imageName="$IMAGE:$VERSION-${{ matrix.arch }}"
       - run: ./gradlew :simulator:bootBuildImage
       # Smoke-test the exact image that will be pushed: a payment through the compose stack, traced into settle.
       - run: docker tag "$IMAGE:$VERSION-${{ matrix.arch }}" tender:latest
