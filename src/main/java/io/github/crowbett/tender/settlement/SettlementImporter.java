@@ -10,6 +10,7 @@ import io.github.crowbett.tender.settle.SettleUnavailableException;
 import io.github.crowbett.tender.settlement.SettlementAccounts.Purpose;
 import io.github.crowbett.tender.settlement.SettlementStore.Item;
 import io.github.crowbett.tender.settlement.SettlementStore.ItemType;
+import io.github.crowbett.tender.settlement.SettlementStore.LateItem;
 import io.github.crowbett.tender.settlement.SettlementStore.Outcome;
 import io.github.crowbett.tender.settlement.SettlementStore.Posting;
 import java.time.Clock;
@@ -37,6 +38,10 @@ import org.springframework.transaction.support.TransactionTemplate;
  * <p>Settle gets two transfers per file: the network pays the file's net into clearing (or takes it, if refunds and fees
  * exceed captures), and tender's fees account covers the fees, so clearing gains exactly the captures less refunds the
  * file lists.
+ *
+ * <p>Each file also marks MISSING every capture or refund recorded at least the grace period before its cutoff that no
+ * file has settled. A late line settling one resolves its discrepancy, and so does tender recording, later, the capture
+ * or refund an UNKNOWN line named: an import first matches those.
  */
 @Component
 class SettlementImporter {
@@ -55,6 +60,7 @@ class SettlementImporter {
     private final TransactionTemplate tx;
     private final Clock clock;
     private final Duration lease;
+    private final Duration grace;
 
     SettlementImporter(
             SettlementStore store,
@@ -64,7 +70,8 @@ class SettlementImporter {
             Parties parties,
             TransactionTemplate tx,
             Clock clock,
-            @Value("${tender.settlement.lease:PT2M}") Duration lease) {
+            @Value("${tender.settlement.lease:PT2M}") Duration lease,
+            @Value("${tender.settlement.grace:P3D}") Duration grace) {
         Duration longest = settle.longestCall().multipliedBy(SETTLE_CALLS_PER_POSTING);
         if (lease.compareTo(longest) <= 0) {
             throw new IllegalStateException("tender.settlement.lease is " + lease
@@ -78,6 +85,7 @@ class SettlementImporter {
         this.tx = tx;
         this.clock = clock;
         this.lease = lease;
+        this.grace = grace;
     }
 
     /** Imports new files in every currency tender takes cards in, then finishes postings left unfinished. */
@@ -96,13 +104,15 @@ class SettlementImporter {
     }
 
     /**
-     * Imports every file the provider has cut for {@code currency} since the last one imported, oldest first, and posts
-     * each; returns the ids of the files imported. Stops at a file it cannot read whole, which the next run tries again.
+     * Matches UNKNOWN lines to captures and refunds tender has recorded since, then imports every file the provider has
+     * cut for {@code currency} since the last one imported, oldest first, and posts each; returns the ids of the files
+     * imported. Stops at a file it cannot read whole, which the next run tries again.
      */
     List<String> importNew(String currency) {
         parties.clearingAccount(currency);
         accounts.account(Purpose.NETWORK, currency);
         accounts.account(Purpose.FEES, currency);
+        matchLate(currency);
         List<String> imported = new ArrayList<>();
         for (ProviderSettlementFile file :
                 provider.settlementFiles(currency, store.lastFileId(currency).orElse(null))) {
@@ -139,6 +149,45 @@ class SettlementImporter {
         return posted;
     }
 
+    /**
+     * Settles, by the file that listed it, each capture or refund tender recorded after an UNKNOWN line named it, and
+     * resolves the line's discrepancy; a line misstating its amount opens a MISSTATED one instead. Returns how many.
+     */
+    int matchLate(String currency) {
+        int matched = 0;
+        for (LateItem late : store.lateItems(currency)) {
+            if (Boolean.TRUE.equals(tx.execute(status -> matchLate(currency, late, clock.instant())))) {
+                matched++;
+            }
+        }
+        return matched;
+    }
+
+    private boolean matchLate(String currency, LateItem late, Instant now) {
+        Optional<Item> item = store.lockItem(late.type(), late.providerReference())
+                .filter(i -> !i.closed() && i.currency().equals(currency));
+        if (item.isEmpty() || !store.resolve(late.discrepancyId(), now)) {
+            return false;
+        }
+        store.settle(late.type(), late.providerReference(), late.fileId());
+        store.resolveMissing(late.type(), late.providerReference(), now);
+        long over = Math.subtractExact(late.lineAmount(), item.get().amount());
+        if (over != 0) {
+            store.insertDiscrepancy(
+                    Outcome.MISSTATED,
+                    currency,
+                    late.fileId(),
+                    late.lineNumber(),
+                    late.type(),
+                    late.providerReference(),
+                    late.paymentId(),
+                    late.lineAmount(),
+                    late.type() == ItemType.CAPTURE ? over : Math.negateExact(over),
+                    now);
+        }
+        return true;
+    }
+
     /** Records the file and matches its lines, inside a transaction; false if it was imported already. */
     private boolean record(ProviderSettlementFile file, List<ProviderSettlementLine> lines, Instant now) {
         if (!store.insertFile(file, now, now.plus(lease))) {
@@ -159,11 +208,12 @@ class SettlementImporter {
             if (item.isEmpty()) {
                 outcome = Outcome.UNKNOWN;
                 difference = moved;
-            } else if (item.get().settledBy() != null) {
+            } else if (item.get().closed()) {
                 outcome = Outcome.DUPLICATE;
                 difference = moved;
             } else {
                 store.settle(type, reference, file.id());
+                store.resolveMissing(type, reference, now);
                 long over = Math.subtractExact(line.amount(), item.get().amount());
                 outcome = over == 0 ? Outcome.MATCHED : Outcome.MISSTATED;
                 difference = type == ItemType.CAPTURE ? over : Math.negateExact(over);
@@ -178,10 +228,12 @@ class SettlementImporter {
                         type,
                         reference,
                         item.map(Item::paymentId).orElse(null),
+                        line.amount(),
                         difference,
                         now);
             }
         }
+        store.openMissing(file.currency(), file.cutoffAt().minus(grace), now);
         return true;
     }
 

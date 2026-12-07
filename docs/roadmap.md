@@ -81,7 +81,7 @@ balance in settle is backed only by the clearing account's claim on the network.
 - [x] Tender imports each file once, by the provider's file id, and matches every line to the capture or refund it
   recorded. In settle, the network pays the file's net into clearing and a provider-fees account covers the fees, so a
   clean file brings clearing back to what is still unsettled. Fees are tender's cost; merchant pricing is out of scope.
-- [ ] Anything that does not match becomes a discrepancy for an operator: a line tender never made, a misstated amount,
+- [x] Anything that does not match becomes a discrepancy for an operator: a line tender never made, a misstated amount,
   a repeated line, or a capture no file has settled by the grace period. A late line closes its own discrepancy; the
   rest are written off to an adjustments account. A reconciliation report shows clearing's balance in settle beside
   what tender's records say it should be.

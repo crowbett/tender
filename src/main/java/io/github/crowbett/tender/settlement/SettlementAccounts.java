@@ -12,7 +12,8 @@ import org.springframework.stereotype.Component;
 
 /**
  * Tender's SYSTEM accounts in settle for settlement, per currency, opened the first time each is needed: the card
- * network, which pays files in (and so goes negative), and the provider's fees, which tender bears. Two callers racing to
+ * network, which pays files in (and so goes negative), the provider's fees, which tender bears, and adjustments, which
+ * takes what operators write off. Two callers racing to
  * open one each open a settle account, but only one is recorded and used; the other stays empty.
  */
 @Component
@@ -20,7 +21,8 @@ class SettlementAccounts {
 
     enum Purpose {
         NETWORK,
-        FEES
+        FEES,
+        ADJUSTMENTS
     }
 
     private final JdbcClient jdbc;

@@ -7,6 +7,7 @@ import io.github.crowbett.tender.shared.DomainException;
 import io.github.crowbett.tender.shared.ProblemType;
 import jakarta.validation.constraints.Pattern;
 import java.util.List;
+import java.util.UUID;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -16,7 +17,8 @@ import org.springframework.web.bind.annotation.RestController;
 
 /**
  * Operator endpoints: import the provider's new settlement files now, rather than wait for the scheduled run; list the
- * files and the discrepancies they found; and reconcile clearing in settle with tender's records.
+ * files and the discrepancies they found, and write a discrepancy off; and reconcile clearing in settle with tender's
+ * records.
  */
 @RestController
 @RequestMapping("/api/v1")
@@ -36,11 +38,14 @@ class SettlementController {
     private final SettlementImporter importer;
     private final SettlementStore store;
     private final Reconciliation reconciliation;
+    private final WriteOffs writeOffs;
 
-    SettlementController(SettlementImporter importer, SettlementStore store, Reconciliation reconciliation) {
+    SettlementController(
+            SettlementImporter importer, SettlementStore store, Reconciliation reconciliation, WriteOffs writeOffs) {
         this.importer = importer;
         this.store = store;
         this.reconciliation = reconciliation;
+        this.writeOffs = writeOffs;
     }
 
     @PostMapping("/settlement-files/import")
@@ -66,6 +71,12 @@ class SettlementController {
     @GetMapping("/settlement-discrepancies")
     List<DiscrepancyView> discrepancies(@RequestParam @Pattern(regexp = CURRENCY) String currency) {
         return store.discrepancies(currency);
+    }
+
+    /** Writes a discrepancy off to the adjustments account; WRITING_OFF in the answer means settle has yet to answer. */
+    @PostMapping("/settlement-discrepancies/{id}/write-off")
+    DiscrepancyView writeOff(@PathVariable UUID id) {
+        return writeOffs.writeOff(id);
     }
 
     @GetMapping("/reconciliation/{currency}")

@@ -47,6 +47,7 @@ class SecurityConfiguration {
                                 "/api/v1/settlement-files",
                                 "/api/v1/settlement-files/**",
                                 "/api/v1/settlement-discrepancies",
+                                "/api/v1/settlement-discrepancies/**",
                                 "/api/v1/reconciliation/**")
                         .hasRole(Caller.OPERATOR)
                         .requestMatchers(

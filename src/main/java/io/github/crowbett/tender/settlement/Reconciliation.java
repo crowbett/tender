@@ -37,6 +37,7 @@ class Reconciliation {
                 .orElse(0L);
         Unsettled unsettled = store.unsettled(currency);
         long open = store.openDifference(currency);
+        int writingOff = store.writeOffsInFlight(currency);
         InFlight inFlight = store.inFlight(currency);
         long expected = Math.subtractExact(
                 Math.addExact(Math.subtractExact(unsettled.refunded(), unsettled.captured()), open), inFlight.amount());
@@ -48,6 +49,7 @@ class Reconciliation {
                 unsettled.captured(),
                 unsettled.refunded(),
                 open,
-                inFlight.files());
+                inFlight.files(),
+                writingOff);
     }
 }

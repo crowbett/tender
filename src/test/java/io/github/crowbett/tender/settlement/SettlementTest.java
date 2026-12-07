@@ -1,5 +1,6 @@
 package io.github.crowbett.tender.settlement;
 
+import static io.github.crowbett.tender.settlement.SettlementFixture.assertBalanced;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.groups.Tuple.tuple;
 
@@ -23,6 +24,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.jdbc.core.simple.JdbcClient;
@@ -59,6 +61,13 @@ class SettlementTest {
     @Autowired
     JdbcClient jdbc;
 
+    SettlementFixture settlement;
+
+    @BeforeEach
+    void fixture() {
+        settlement = new SettlementFixture(api, settle, parties, accounts, jdbc);
+    }
+
     @AfterEach
     void endTheOutage() {
         outage.end();
@@ -71,11 +80,11 @@ class SettlementTest {
         UUID first = api.capturedByCard(merchant, Cardsim.newCard(), 1_000, currency);
         api.capturedByCard(merchant, Cardsim.newCard(), 2_500, currency);
         assertThat(api.refund(merchant, first, 400).status()).isEqualTo(201);
-        assertBalanced(reconcile(currency), 3_500, 400, 0);
+        assertBalanced(settlement.reconcile(currency), 3_500, 400, 0);
 
         SettlementFile cut = cardsim.settle(currency);
         api.capturedByCard(merchant, Cardsim.newCard(), 700, currency);
-        JsonNode file = importOne(currency);
+        JsonNode file = settlement.importOne(currency);
 
         assertThat(file.path("id").asString()).isEqualTo(cut.id());
         assertThat(file.path("state").asString()).isEqualTo("POSTED");
@@ -83,11 +92,11 @@ class SettlementTest {
         assertThat(file.path("matched").asInt()).isEqualTo(3);
         assertThat(file.path("fees").asLong()).isEqualTo(cut.fees()).isPositive();
         assertThat(cut.net()).isEqualTo(3_500 - 400 - cut.fees());
-        assertBalanced(reconcile(currency), 700, 0, 0);
-        assertThat(clearingBalance(currency)).isEqualTo(-700);
-        assertThat(balance(Purpose.NETWORK, currency)).isEqualTo(-cut.net());
-        assertThat(balance(Purpose.FEES, currency)).isEqualTo(-cut.fees());
-        assertThat(discrepancies(currency)).isEmpty();
+        assertBalanced(settlement.reconcile(currency), 700, 0, 0);
+        assertThat(settlement.clearingBalance(currency)).isEqualTo(-700);
+        assertThat(settlement.balance(Purpose.NETWORK, currency)).isEqualTo(-cut.net());
+        assertThat(settlement.balance(Purpose.FEES, currency)).isEqualTo(-cut.fees());
+        assertThat(settlement.discrepancies(currency)).isEmpty();
     }
 
     @Test
@@ -96,15 +105,15 @@ class SettlementTest {
         Merchant merchant = api.openMerchant(currency);
         api.capturedByCard(merchant, Cardsim.newCard(), 1_000, currency);
         SettlementFile cut = cardsim.settle(currency);
-        assertThat(importNow(currency)).hasSize(1);
+        assertThat(settlement.importNow(currency)).hasSize(1);
 
-        assertThat(importNow(currency)).isEmpty();
+        assertThat(settlement.importNow(currency)).isEmpty();
         // The provider listing the same file again, as one that lost track of what was fetched might.
         assertThat(importer.importFile(asListed(cut))).isFalse();
 
-        assertBalanced(reconcile(currency), 0, 0, 0);
-        assertThat(clearingBalance(currency)).isZero();
-        assertThat(balance(Purpose.NETWORK, currency)).isEqualTo(-cut.net());
+        assertBalanced(settlement.reconcile(currency), 0, 0, 0);
+        assertThat(settlement.clearingBalance(currency)).isZero();
+        assertThat(settlement.balance(Purpose.NETWORK, currency)).isEqualTo(-cut.net());
         assertThat(api.operator("/api/v1/settlement-files?currency=" + currency).body())
                 .hasSize(1);
     }
@@ -122,12 +131,12 @@ class SettlementTest {
         cardsim.settlementFault(repeatedCard, SettlementFault.DUPLICATE);
 
         cardsim.settle(currency);
-        JsonNode file = importOne(currency);
+        JsonNode file = settlement.importOne(currency);
 
         assertThat(file.path("lines").asInt()).isEqualTo(4);
         assertThat(file.path("matched").asInt()).isEqualTo(1);
         assertThat(file.path("discrepancies").asInt()).isEqualTo(3);
-        List<JsonNode> found = discrepancies(currency);
+        List<JsonNode> found = settlement.discrepancies(currency);
         assertThat(found)
                 .extracting(
                         d -> d.path("kind").asString(),
@@ -142,12 +151,45 @@ class SettlementTest {
                 .singleElement()
                 .satisfies(
                         d -> assertThat(d.path("providerReference").asString()).isEqualTo(elsewhere));
-        assertBalanced(reconcile(currency), 0, 0, 2_501);
-        assertThat(clearingBalance(currency)).isEqualTo(2_501);
+        assertBalanced(settlement.reconcile(currency), 0, 0, 2_501);
+        assertThat(settlement.clearingBalance(currency)).isEqualTo(2_501);
     }
 
     @Test
-    void aLineTheProviderLeftOutStaysUnsettledUntilAFileListsIt() {
+    void aCaptureNoFileListsByTheGracePeriodIsMissingUntilALateLineResolvesIt() {
+        String currency = TenderApi.freshCurrency();
+        Merchant merchant = api.openMerchant(currency);
+        String card = Cardsim.newCard();
+        UUID payment = api.capturedByCard(merchant, card, 1_000, currency);
+        cardsim.settlementFault(card, SettlementFault.OMIT);
+        settlement.graceRunsOut(currency);
+
+        cardsim.settle(currency);
+        assertThat(settlement.importOne(currency).path("lines").asInt()).isZero();
+        JsonNode missing = settlement.discrepancy(currency, "MISSING");
+        assertThat(missing.path("state").asString()).isEqualTo("OPEN");
+        assertThat(missing.path("paymentId").asString()).isEqualTo(payment.toString());
+        assertThat(missing.path("amount").asLong()).isEqualTo(1_000);
+        assertThat(missing.path("difference").asLong()).isZero();
+        assertThat(missing.path("fileId").isNull()).isTrue();
+        assertBalanced(settlement.reconcile(currency), 1_000, 0, 0);
+
+        cardsim.settle(currency);
+        assertThat(settlement.importOne(currency).path("matched").asInt()).isEqualTo(1);
+        JsonNode resolved = settlement.discrepancy(currency, "MISSING");
+        assertThat(resolved.path("state").asString()).isEqualTo("RESOLVED");
+        assertThat(resolved.path("closedAt").isNull()).isFalse();
+        assertBalanced(settlement.reconcile(currency), 0, 0, 0);
+        assertThat(settlement.clearingBalance(currency)).isZero();
+
+        // Settled now, it can no longer be written off.
+        Response writeOff = settlement.writeOff(resolved);
+        assertThat(writeOff.status()).isEqualTo(409);
+        assertThat(writeOff.problem()).isEqualTo("discrepancy-closed");
+    }
+
+    @Test
+    void aCaptureRecordedWithinTheGracePeriodIsNotMissing() {
         String currency = TenderApi.freshCurrency();
         Merchant merchant = api.openMerchant(currency);
         String card = Cardsim.newCard();
@@ -155,13 +197,10 @@ class SettlementTest {
         cardsim.settlementFault(card, SettlementFault.OMIT);
 
         cardsim.settle(currency);
-        assertThat(importOne(currency).path("lines").asInt()).isZero();
-        assertBalanced(reconcile(currency), 1_000, 0, 0);
+        settlement.importOne(currency);
 
-        cardsim.settle(currency);
-        assertThat(importOne(currency).path("matched").asInt()).isEqualTo(1);
-        assertBalanced(reconcile(currency), 0, 0, 0);
-        assertThat(clearingBalance(currency)).isZero();
+        assertThat(settlement.discrepancies(currency)).isEmpty();
+        assertBalanced(settlement.reconcile(currency), 1_000, 0, 0);
     }
 
     @Test
@@ -178,19 +217,19 @@ class SettlementTest {
         outage.end();
 
         assertThat(imported).containsExactly(cut.id());
-        ReconciliationView posting = reconcile(currency);
+        ReconciliationView posting = settlement.reconcile(currency);
         assertThat(posting.filesPosting()).isEqualTo(1);
         assertThat(posting.difference()).isZero();
-        assertThat(clearingBalance(currency)).isEqualTo(-1_000);
+        assertThat(settlement.clearingBalance(currency)).isEqualTo(-1_000);
 
         assertThat(importer.recover()).isZero();
         leaseRunsOut(cut.id());
         assertThat(importer.recover()).isEqualTo(1);
         assertThat(importer.recover()).isZero();
 
-        assertBalanced(reconcile(currency), 0, 0, 0);
-        assertThat(balance(Purpose.NETWORK, currency)).isEqualTo(-cut.net());
-        assertThat(balance(Purpose.FEES, currency)).isEqualTo(-cut.fees());
+        assertBalanced(settlement.reconcile(currency), 0, 0, 0);
+        assertThat(settlement.balance(Purpose.NETWORK, currency)).isEqualTo(-cut.net());
+        assertThat(settlement.balance(Purpose.FEES, currency)).isEqualTo(-cut.fees());
     }
 
     /** Two recovery runs (two tender instances, say) find the same stalled file: only the one holding its lease posts. */
@@ -219,8 +258,8 @@ class SettlementTest {
             start.countDown();
             assertThat(posted.get(0).get() + posted.get(1).get()).isEqualTo(1);
         }
-        assertBalanced(reconcile(currency), 0, 0, 0);
-        assertThat(balance(Purpose.NETWORK, currency)).isEqualTo(-cut.net());
+        assertBalanced(settlement.reconcile(currency), 0, 0, 0);
+        assertThat(settlement.balance(Purpose.NETWORK, currency)).isEqualTo(-cut.net());
     }
 
     /**
@@ -233,7 +272,7 @@ class SettlementTest {
         Merchant merchant = api.openMerchant(currency);
         api.capturedByCard(merchant, Cardsim.newCard(), 1_000, currency);
         SettlementFile cut = cardsim.settle(currency);
-        assertThat(importNow(currency)).hasSize(1);
+        assertThat(settlement.importNow(currency)).hasSize(1);
 
         jdbc.sql("""
                         update settlement_file set state = 'POSTING', posted_at = null, network_transfer_id = null,
@@ -242,10 +281,10 @@ class SettlementTest {
                         """).param(cut.id()).update();
         assertThat(importer.recover()).isEqualTo(1);
 
-        assertBalanced(reconcile(currency), 0, 0, 0);
-        assertThat(clearingBalance(currency)).isZero();
-        assertThat(balance(Purpose.NETWORK, currency)).isEqualTo(-cut.net());
-        assertThat(balance(Purpose.FEES, currency)).isEqualTo(-cut.fees());
+        assertBalanced(settlement.reconcile(currency), 0, 0, 0);
+        assertThat(settlement.clearingBalance(currency)).isZero();
+        assertThat(settlement.balance(Purpose.NETWORK, currency)).isEqualTo(-cut.net());
+        assertThat(settlement.balance(Purpose.FEES, currency)).isEqualTo(-cut.fees());
     }
 
     @Test
@@ -255,59 +294,6 @@ class SettlementTest {
         Response asMerchant = api.get(merchant, "/api/v1/reconciliation/USD");
 
         assertThat(asMerchant.status()).isEqualTo(403);
-    }
-
-    private List<JsonNode> importNow(String currency) {
-        Response response =
-                api.post("/api/v1/settlement-files/import?currency=" + currency, TenderApi.OPERATOR_KEY, null, null);
-        assertThat(response.status()).isEqualTo(200);
-        return response.body().path("files").valueStream().toList();
-    }
-
-    /** Imports now, expecting exactly one new file, and returns it. */
-    private JsonNode importOne(String currency) {
-        List<JsonNode> files = importNow(currency);
-        assertThat(files).hasSize(1);
-        return files.getFirst();
-    }
-
-    private List<JsonNode> discrepancies(String currency) {
-        return api.operator("/api/v1/settlement-discrepancies?currency=" + currency)
-                .body()
-                .valueStream()
-                .toList();
-    }
-
-    private ReconciliationView reconcile(String currency) {
-        JsonNode report = api.operator("/api/v1/reconciliation/" + currency).body();
-        return new ReconciliationView(
-                report.path("currency").asString(),
-                report.path("clearingBalance").asLong(),
-                report.path("expectedBalance").asLong(),
-                report.path("difference").asLong(),
-                report.path("unsettledCaptures").asLong(),
-                report.path("unsettledRefunds").asLong(),
-                report.path("openDiscrepancies").asLong(),
-                report.path("filesPosting").asInt());
-    }
-
-    private static void assertBalanced(
-            ReconciliationView report, long unsettledCaptures, long unsettledRefunds, long openDiscrepancies) {
-        assertThat(report.difference())
-                .as("clearing's difference from tender's records")
-                .isZero();
-        assertThat(report.filesPosting()).isZero();
-        assertThat(report.unsettledCaptures()).isEqualTo(unsettledCaptures);
-        assertThat(report.unsettledRefunds()).isEqualTo(unsettledRefunds);
-        assertThat(report.openDiscrepancies()).isEqualTo(openDiscrepancies);
-    }
-
-    private long clearingBalance(String currency) {
-        return settle.account(parties.clearingAccount(currency)).balance();
-    }
-
-    private long balance(Purpose purpose, String currency) {
-        return settle.account(accounts.account(purpose, currency)).balance();
     }
 
     private static ProviderSettlementFile asListed(SettlementFile file) {

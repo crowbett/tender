@@ -14,6 +14,7 @@ public enum ProblemType {
     PAYMENT_NOT_AUTHORIZED(409, "Payment not authorized"),
     PAYMENT_NOT_CAPTURED(409, "Payment not captured"),
     PAYMENT_BUSY(409, "Payment busy"),
+    DISCREPANCY_CLOSED(409, "Discrepancy closed"),
     REQUEST_IN_PROGRESS(409, "Request in progress"),
     LEDGER_REFUSED(409, "Ledger refused the operation"),
     AMOUNT_EXCEEDS_AUTHORIZED(422, "Amount exceeds authorized"),

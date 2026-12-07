@@ -29,7 +29,14 @@ class SettlementStore {
             UUID paymentId,
             long amount,
             String currency,
-            @Nullable String settledBy) {}
+            @Nullable String settledBy,
+            boolean writtenOff) {
+
+        /** Settled by a file, or written off: either way no file should list it again. */
+        boolean closed() {
+            return settledBy != null || writtenOff;
+        }
+    }
 
     enum ItemType {
         CAPTURE,
@@ -52,6 +59,44 @@ class SettlementStore {
 
     /** Files of one currency imported but not yet posted to settle: how many, and what they move into clearing. */
     record InFlight(int files, long amount) {}
+
+    /** An UNKNOWN line whose capture or refund tender has since recorded, still unsettled. */
+    record LateItem(
+            UUID discrepancyId,
+            String fileId,
+            int lineNumber,
+            ItemType type,
+            String providerReference,
+            UUID paymentId,
+            long lineAmount,
+            long itemAmount) {}
+
+    /** What a write-off needs of a discrepancy. */
+    record Discrepancy(
+            UUID id,
+            DiscrepancyView.Kind kind,
+            String currency,
+            ItemType type,
+            String providerReference,
+            long amount,
+            long difference,
+            DiscrepancyView.State state) {
+
+        /**
+         * What clearing holds beyond what tender's records say it should once this is gone: the line's difference, or
+         * for a MISSING capture the amount it never got back (negative), for a MISSING refund what it kept (positive).
+         */
+        long excess() {
+            if (kind != DiscrepancyView.Kind.MISSING) {
+                return difference;
+            }
+            return type == ItemType.CAPTURE ? Math.negateExact(amount) : amount;
+        }
+    }
+
+    private static final String DISCREPANCY_COLUMNS = """
+            id, kind, currency, file_id, line_number, type, provider_reference, payment_id, amount, difference, state,
+            opened_at, closed_at, write_off_transfer_id""";
 
     private static final String FILE_COLUMNS = """
             f.id, f.currency, f.cutoff_at, f.line_count, f.captured, f.refunded, f.fees, f.net, f.state,
@@ -88,8 +133,9 @@ class SettlementStore {
     @Transactional(propagation = Propagation.MANDATORY)
     Optional<Item> lockItem(ItemType type, String providerReference) {
         return jdbc.sql("""
-                        select type, provider_reference, payment_id, amount, currency, settled_by from settlement_item
-                        where type = ? and provider_reference = ? for update
+                        select type, provider_reference, payment_id, amount, currency, settled_by,
+                            written_off_at is not null as written_off
+                        from settlement_item where type = ? and provider_reference = ? for update
                         """)
                 .params(type.name(), providerReference)
                 .query((rs, row) -> new Item(
@@ -98,7 +144,8 @@ class SettlementStore {
                         rs.getObject("payment_id", UUID.class),
                         rs.getLong("amount"),
                         rs.getString("currency"),
-                        rs.getString("settled_by")))
+                        rs.getString("settled_by"),
+                        rs.getBoolean("written_off")))
                 .optional();
     }
 
@@ -174,13 +221,14 @@ class SettlementStore {
             ItemType type,
             String providerReference,
             @Nullable UUID paymentId,
+            long amount,
             long difference,
             Instant at) {
         jdbc.sql("""
                         insert into settlement_discrepancy (id, kind, currency, file_id, line_number, type,
-                            provider_reference, payment_id, difference, state, opened_at)
-                        values (:id, :kind, :currency, :file, :line, :type, :reference, :payment, :difference, 'OPEN',
-                            :at)
+                            provider_reference, payment_id, amount, difference, state, opened_at)
+                        values (:id, :kind, :currency, :file, :line, :type, :reference, :payment, :amount, :difference,
+                            'OPEN', :at)
                         """)
                 .param("id", UUID.randomUUID())
                 .param("kind", kind.name())
@@ -190,9 +238,143 @@ class SettlementStore {
                 .param("type", type.name())
                 .param("reference", providerReference)
                 .param("payment", paymentId, Types.OTHER)
+                .param("amount", amount)
                 .param("difference", difference)
                 .param("at", utc(at))
                 .update();
+    }
+
+    /**
+     * Opens a MISSING discrepancy for each capture or refund in {@code currency} recorded by {@code recordedBy} that no
+     * file has settled, nor been written off, unless it has one open already. Returns how many it opened.
+     */
+    @Transactional(propagation = Propagation.MANDATORY)
+    int openMissing(String currency, Instant recordedBy, Instant at) {
+        return jdbc.sql("""
+                        insert into settlement_discrepancy (id, kind, currency, type, provider_reference, payment_id,
+                            amount, difference, state, opened_at)
+                        select gen_random_uuid(), 'MISSING', i.currency, i.type, i.provider_reference, i.payment_id,
+                            i.amount, 0, 'OPEN', :at
+                        from settlement_item i
+                        where i.currency = :currency and i.settled_by is null and i.written_off_at is null
+                            and i.recorded_at <= :by
+                        on conflict do nothing
+                        """)
+                .param("currency", currency)
+                .param("by", utc(recordedBy))
+                .param("at", utc(at))
+                .update();
+    }
+
+    /** Closes the open MISSING discrepancy of a capture or refund a late line has just settled, if it has one. */
+    @Transactional(propagation = Propagation.MANDATORY)
+    void resolveMissing(ItemType type, String providerReference, Instant at) {
+        jdbc.sql("""
+                        update settlement_discrepancy set state = 'RESOLVED', closed_at = ?
+                        where kind = 'MISSING' and state = 'OPEN' and type = ? and provider_reference = ?
+                        """).params(utc(at), type.name(), providerReference).update();
+    }
+
+    /** Open UNKNOWN lines in {@code currency} whose capture or refund tender has recorded since, and no file settled. */
+    @Transactional(readOnly = true)
+    List<LateItem> lateItems(String currency) {
+        return jdbc.sql("""
+                        select d.id, d.file_id, d.line_number, d.type, d.provider_reference, i.payment_id,
+                            d.amount as line_amount, i.amount as item_amount
+                        from settlement_discrepancy d
+                        join settlement_item i on i.type = d.type and i.provider_reference = d.provider_reference
+                        where d.currency = ? and d.kind = 'UNKNOWN' and d.state = 'OPEN' and i.currency = d.currency
+                            and i.settled_by is null and i.written_off_at is null
+                        order by d.opened_at
+                        """)
+                .param(currency)
+                .query((rs, row) -> new LateItem(
+                        rs.getObject("id", UUID.class),
+                        rs.getString("file_id"),
+                        rs.getInt("line_number"),
+                        ItemType.valueOf(rs.getString("type")),
+                        rs.getString("provider_reference"),
+                        rs.getObject("payment_id", UUID.class),
+                        rs.getLong("line_amount"),
+                        rs.getLong("item_amount")))
+                .list();
+    }
+
+    /** Closes an OPEN discrepancy that tender's records now explain; false if it is no longer open. */
+    @Transactional(propagation = Propagation.MANDATORY)
+    boolean resolve(UUID id, Instant at) {
+        return jdbc.sql("""
+                                update settlement_discrepancy set state = 'RESOLVED', closed_at = ?
+                                where id = ? and state = 'OPEN'
+                                """).params(utc(at), id).update() == 1;
+    }
+
+    @Transactional(readOnly = true)
+    Optional<Discrepancy> discrepancy(UUID id) {
+        return jdbc.sql("""
+                        select id, kind, currency, type, provider_reference, amount, difference, state
+                        from settlement_discrepancy where id = ?
+                        """)
+                .param(id)
+                .query((rs, row) -> new Discrepancy(
+                        rs.getObject("id", UUID.class),
+                        DiscrepancyView.Kind.valueOf(rs.getString("kind")),
+                        rs.getString("currency"),
+                        ItemType.valueOf(rs.getString("type")),
+                        rs.getString("provider_reference"),
+                        rs.getLong("amount"),
+                        rs.getLong("difference"),
+                        DiscrepancyView.State.valueOf(rs.getString("state"))))
+                .optional();
+    }
+
+    /** Moves an OPEN discrepancy to WRITING_OFF, leased to the caller until {@code until}; false if it is not OPEN. */
+    @Transactional(propagation = Propagation.MANDATORY)
+    boolean beginWriteOff(UUID id, Instant until) {
+        return jdbc.sql("""
+                                update settlement_discrepancy set state = 'WRITING_OFF', attempt_until = ?
+                                where id = ? and state = 'OPEN'
+                                """).params(utc(until), id).update() == 1;
+    }
+
+    /** Marks an unsettled capture or refund written off, so no file settles it after; false if it is closed already. */
+    @Transactional(propagation = Propagation.MANDATORY)
+    boolean writeOffItem(ItemType type, String providerReference, Instant at) {
+        return jdbc.sql("""
+                                update settlement_item set written_off_at = ?
+                                where type = ? and provider_reference = ? and settled_by is null
+                                    and written_off_at is null
+                                """).params(utc(at), type.name(), providerReference).update() == 1;
+    }
+
+    /** Takes the lease on a write-off whose lease has run out; false if it is done or someone else holds it. */
+    @Transactional
+    boolean claimWriteOff(UUID id, Instant now, Instant until) {
+        return jdbc.sql("""
+                                update settlement_discrepancy set attempt_until = ?
+                                where id = ? and state = 'WRITING_OFF' and attempt_until <= ?
+                                """).params(utc(until), id, utc(now)).update() == 1;
+    }
+
+    /** Write-offs whose lease has run out by {@code now}, least recently attempted first. */
+    @Transactional(readOnly = true)
+    List<UUID> stalledWriteOffs(Instant now, int limit) {
+        return jdbc.sql("""
+                        select id from settlement_discrepancy where state = 'WRITING_OFF' and attempt_until <= ?
+                        order by attempt_until limit ?
+                        """)
+                .params(utc(now), limit)
+                .query((rs, row) -> rs.getObject("id", UUID.class))
+                .list();
+    }
+
+    @Transactional
+    void writtenOff(UUID id, UUID transferId, Instant at) {
+        jdbc.sql("""
+                        update settlement_discrepancy set state = 'WRITTEN_OFF', write_off_transfer_id = ?,
+                            closed_at = ?
+                        where id = ? and state = 'WRITING_OFF'
+                        """).params(transferId, utc(at), id).update();
     }
 
     @Transactional(readOnly = true)
@@ -261,25 +443,21 @@ class SettlementStore {
 
     @Transactional(readOnly = true)
     List<DiscrepancyView> discrepancies(String currency) {
-        return jdbc.sql("""
-                        select id, kind, currency, file_id, line_number, type, provider_reference, payment_id,
-                            difference, state, opened_at
-                        from settlement_discrepancy where currency = ? order by opened_at, file_id, line_number
+        return jdbc.sql("select " + DISCREPANCY_COLUMNS + """
+                         from settlement_discrepancy where currency = ?
+                        order by opened_at, file_id nulls last, line_number, provider_reference
                         """)
                 .param(currency)
-                .query((rs, row) -> new DiscrepancyView(
-                        rs.getObject("id", UUID.class),
-                        DiscrepancyView.Kind.valueOf(rs.getString("kind")),
-                        rs.getString("currency"),
-                        rs.getString("file_id"),
-                        rs.getInt("line_number"),
-                        ItemType.valueOf(rs.getString("type")),
-                        rs.getString("provider_reference"),
-                        rs.getObject("payment_id", UUID.class),
-                        rs.getLong("difference"),
-                        DiscrepancyView.State.valueOf(rs.getString("state")),
-                        instant(rs, "opened_at")))
+                .query(SettlementStore::discrepancyView)
                 .list();
+    }
+
+    @Transactional(readOnly = true)
+    Optional<DiscrepancyView> discrepancyView(UUID id) {
+        return jdbc.sql("select " + DISCREPANCY_COLUMNS + " from settlement_discrepancy where id = ?")
+                .param(id)
+                .query(SettlementStore::discrepancyView)
+                .optional();
     }
 
     @Transactional(readOnly = true)
@@ -287,20 +465,36 @@ class SettlementStore {
         return jdbc.sql("""
                         select coalesce(sum(amount) filter (where type = 'CAPTURE'), 0) as captured,
                             coalesce(sum(amount) filter (where type = 'REFUND'), 0) as refunded
-                        from settlement_item where currency = ? and settled_by is null
+                        from settlement_item where currency = ? and settled_by is null and written_off_at is null
                         """)
                 .param(currency)
                 .query((rs, row) -> new Unsettled(rs.getLong("captured"), rs.getLong("refunded")))
                 .single();
     }
 
-    /** What open discrepancies leave in clearing beyond tender's records. */
+    /**
+     * What open discrepancies leave in clearing beyond tender's records, before any write-off in flight has moved money.
+     * A MISSING one leaves nothing while its capture or refund still counts as unsettled; once its write-off begins, the
+     * item no longer does, and the discrepancy stands in for it until the transfer is recorded.
+     */
     @Transactional(readOnly = true)
     long openDifference(String currency) {
         return jdbc.sql("""
-                        select coalesce(sum(difference), 0) from settlement_discrepancy
-                        where currency = ? and state = 'OPEN'
+                        select coalesce(sum(case
+                            when kind <> 'MISSING' then difference
+                            when state = 'WRITING_OFF' and type = 'CAPTURE' then -amount
+                            when state = 'WRITING_OFF' then amount
+                            else 0 end), 0)
+                        from settlement_discrepancy where currency = ? and state in ('OPEN', 'WRITING_OFF')
                         """).param(currency).query(Long.class).single();
+    }
+
+    @Transactional(readOnly = true)
+    int writeOffsInFlight(String currency) {
+        return jdbc.sql("select count(*) from settlement_discrepancy where currency = ? and state = 'WRITING_OFF'")
+                .param(currency)
+                .query(Integer.class)
+                .single();
     }
 
     @Transactional(readOnly = true)
@@ -334,6 +528,27 @@ class SettlementStore {
                 rs.getObject("fee_transfer_id", UUID.class),
                 instant(rs, "imported_at"),
                 posted == null ? null : posted.toInstant());
+    }
+
+    private static DiscrepancyView discrepancyView(ResultSet rs, int row) throws SQLException {
+        int line = rs.getInt("line_number");
+        @Nullable Integer lineNumber = rs.wasNull() ? null : line;
+        OffsetDateTime closed = rs.getObject("closed_at", OffsetDateTime.class);
+        return new DiscrepancyView(
+                rs.getObject("id", UUID.class),
+                DiscrepancyView.Kind.valueOf(rs.getString("kind")),
+                rs.getString("currency"),
+                rs.getString("file_id"),
+                lineNumber,
+                ItemType.valueOf(rs.getString("type")),
+                rs.getString("provider_reference"),
+                rs.getObject("payment_id", UUID.class),
+                rs.getLong("amount"),
+                rs.getLong("difference"),
+                DiscrepancyView.State.valueOf(rs.getString("state")),
+                instant(rs, "opened_at"),
+                closed == null ? null : closed.toInstant(),
+                rs.getObject("write_off_transfer_id", UUID.class));
     }
 
     private static Instant instant(ResultSet rs, String column) throws SQLException {
