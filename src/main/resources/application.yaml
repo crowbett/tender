@@ -7,7 +7,28 @@ spring:
   mvc:
     problemdetails:
       enabled: true
+  kafka:
+    consumer:
+      # A new consumer group starts at the beginning, so no expiry from before tender first ran is missed.
+      auto-offset-reset: earliest
+  security:
+    oauth2:
+      client:
+        registration:
+          settle:
+            provider: settle
+            client-id: tender
+            client-secret: ${TENDER_SETTLE_CLIENT_SECRET:tender-dev-secret}
+            authorization-grant-type: client_credentials
+            scope: accounts:read, accounts:write, transfers:write
+        provider:
+          settle:
+            token-uri: ${tender.settle.base-url}/oauth2/token
 
 server:
   # Settle takes 8080 when both run on one machine.
   port: 8081
+
+tender:
+  settle:
+    base-url: http://localhost:8080

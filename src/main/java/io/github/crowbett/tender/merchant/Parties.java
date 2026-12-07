@@ -1,0 +1,95 @@
+package io.github.crowbett.tender.merchant;
+
+import io.github.crowbett.tender.security.ApiKeys;
+import io.github.crowbett.tender.settle.SettleAccount;
+import io.github.crowbett.tender.settle.SettleLedger;
+import java.sql.ResultSet;
+import java.sql.SQLException;
+import java.time.Clock;
+import java.time.Instant;
+import java.time.OffsetDateTime;
+import java.time.ZoneOffset;
+import java.util.Objects;
+import java.util.UUID;
+import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.stereotype.Component;
+import org.springframework.transaction.support.TransactionTemplate;
+
+/**
+ * Opens merchants and wallet customers and finds them. Opening one first opens its settle account, outside any
+ * transaction since it is a network call, then records the mapping; if tender dies in between, settle keeps an empty
+ * account that nothing refers to, which holds no money and harms nothing.
+ */
+@Component
+public class Parties {
+
+    /** A new merchant and its API key, whose secret is shown only this once. */
+    public record NewMerchant(Party merchant, String apiKey) {}
+
+    private final JdbcClient jdbc;
+    private final SettleLedger settle;
+    private final ApiKeys keys;
+    private final TransactionTemplate tx;
+    private final Clock clock;
+
+    Parties(JdbcClient jdbc, SettleLedger settle, ApiKeys keys, TransactionTemplate tx, Clock clock) {
+        this.jdbc = jdbc;
+        this.settle = settle;
+        this.keys = keys;
+        this.tx = tx;
+        this.clock = clock;
+    }
+
+    NewMerchant openMerchant(String name, String currency) {
+        UUID id = UUID.randomUUID();
+        SettleAccount account = settle.openAccount("merchant:" + id, currency);
+        return Objects.requireNonNull(tx.execute(status -> {
+            Party merchant = insert("merchant", id, name, currency, account.id());
+            return new NewMerchant(merchant, keys.issue(merchant.id()));
+        }));
+    }
+
+    Party openCustomer(String name, String currency) {
+        UUID id = UUID.randomUUID();
+        SettleAccount account = settle.openAccount("customer:" + id, currency);
+        return Objects.requireNonNull(tx.execute(status -> insert("customer", id, name, currency, account.id())));
+    }
+
+    public Party merchant(UUID id) {
+        return find("merchant", id);
+    }
+
+    public Party customer(UUID id) {
+        return find("customer", id);
+    }
+
+    /** What a wallet customer can spend: its settle balance less what payments hold. */
+    long availableBalance(Party customer) {
+        return settle.account(customer.settleAccountId()).availableBalance();
+    }
+
+    private Party insert(String table, UUID id, String name, String currency, UUID settleAccountId) {
+        Instant now = clock.instant();
+        jdbc.sql("insert into " + table + " (id, name, currency, settle_account_id, created_at) values (?, ?, ?, ?, ?)")
+                .params(id, name, currency, settleAccountId, now.atOffset(ZoneOffset.UTC))
+                .update();
+        return new Party(id, name, currency, settleAccountId, now);
+    }
+
+    private Party find(String table, UUID id) {
+        return jdbc.sql("select id, name, currency, settle_account_id, created_at from " + table + " where id = ?")
+                .param(id)
+                .query(Parties::party)
+                .optional()
+                .orElseThrow(() -> new PartyNotFoundException(table, id));
+    }
+
+    private static Party party(ResultSet rs, int row) throws SQLException {
+        return new Party(
+                rs.getObject("id", UUID.class),
+                rs.getString("name"),
+                rs.getString("currency"),
+                rs.getObject("settle_account_id", UUID.class),
+                rs.getObject("created_at", OffsetDateTime.class).toInstant());
+    }
+}

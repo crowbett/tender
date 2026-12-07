@@ -13,19 +13,23 @@ proven by a test that fails when the code is broken, and performance numbers onl
   and rotatable, the usual shape for a payments API. Tender itself is an OAuth2 client-credentials client of settle,
   with tokens cached until they expire.
 
-## T1: wallet payments and the payment lifecycle (needs settle v0.2.0, its M5)
-- [ ] Merchants and customers are mapped to settle accounts.
-- [ ] A payment is a state machine (authorized, captured, voided, expired, declined), with refunds as separate records.
+## T1: wallet payments and the payment lifecycle (done, on settle v0.2.0)
+- [x] Merchants and customers are mapped to settle accounts.
+- [x] A payment is a state machine (authorized, captured, voided, expired, declined), with refunds as separate records.
   Transitions are enforced in code and by a Postgres trigger, as settle guards its own invariants.
-- [ ] Authorising places a pending transfer in settle from customer to merchant, with a timeout. Capturing posts it,
+- [x] Authorising places a pending transfer in settle from customer to merchant, with a timeout. Capturing posts it,
   in full or in part, and cancelling voids it.
-- [ ] Idempotency end to end: every mutating merchant call takes an `Idempotency-Key`, and each settle call uses a key
+- [x] Idempotency end to end: every mutating merchant call takes an `Idempotency-Key`, and each settle call uses a key
   derived from it, so a retry at any layer moves money once.
-- [ ] Crash recovery: tender records its intent before calling settle, and a recovery job resumes payments stuck
+- [x] Crash recovery: tender records its intent before calling settle, and a recovery job resumes payments stuck
   between steps by repeating the settle call with the same key.
-- [ ] Refunds after capture, each a settle transfer from merchant to customer. The total refunded can never exceed
+- [x] Refunds after capture, each a settle transfer from merchant to customer. The total refunded can never exceed
   the amount captured (Postgres constraint).
-- [ ] Done when: tests cover every legal and illegal transition, racing capture and cancel, partial capture, refund
+- [x] Expiry: settle's `settle.pending-transfers` events expire payments, and a sweep expires any authorised payment
+  whose hold outlived its timeout with no settle call in flight, in case the event never arrived.
+- [x] One settle call per operation at a time: a lease on the operation, because settle refuses (rather than replays)
+  a second call with the same key while the first is still running. Duplicates get `409 request-in-progress`.
+- [x] Done when: tests cover every legal and illegal transition, racing capture and cancel, partial capture, refund
   caps, and a process that fails between settle's answer and tender's commit yet still moves the money once.
 
 ## T2: card payments through a simulated provider
