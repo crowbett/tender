@@ -62,9 +62,10 @@ tasks.jar {
     enabled = false
 }
 
-val bootArchive: Configuration by configurations.creating {
-    isCanBeResolved = false
-}
+val bootArchive: Configuration =
+    configurations.create("bootArchive") {
+        isCanBeResolved = false
+    }
 
 artifacts {
     add(bootArchive.name, tasks.bootJar)

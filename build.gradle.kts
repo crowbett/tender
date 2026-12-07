@@ -8,6 +8,7 @@ plugins {
     alias(libs.plugins.spring.dependency.management)
     alias(libs.plugins.spotless)
     alias(libs.plugins.errorprone)
+    alias(libs.plugins.gatling)
 }
 
 group = "io.github.crowbett"
@@ -35,9 +36,10 @@ dependencyManagement {
 }
 
 // The card provider simulator's runnable jar, which the integration tests build into a container image.
-val simulator: Configuration by configurations.creating {
-    isCanBeConsumed = false
-}
+val simulator: Configuration =
+    configurations.create("simulator") {
+        isCanBeConsumed = false
+    }
 
 dependencies {
     simulator(project(path = ":simulator", configuration = "bootArchive"))
@@ -70,6 +72,8 @@ dependencies {
     testImplementation("org.testcontainers:testcontainers-kafka")
     testImplementation("org.testcontainers:testcontainers-postgresql")
     testRuntimeOnly("org.junit.platform:junit-platform-launcher")
+
+    gatlingImplementation("tools.jackson.core:jackson-databind")
 
     errorprone(libs.errorprone.core)
     errorprone(libs.nullaway)
@@ -141,4 +145,6 @@ spotless {
 
 tasks.check {
     dependsOn(tasks.spotlessCheck)
+    // The load test runs only by hand (./gradlew gatlingRun against the compose stack), but must always compile.
+    dependsOn(tasks.named("gatlingClasses"))
 }

@@ -52,4 +52,4 @@ proven by a test that fails when the code is broken, and performance numbers onl
 ## T4: both services together
 - [x] A compose file runs tender, settle, the provider simulator, Postgres and Kafka.
 - [x] One trace follows a payment from the merchant's request through tender, settle and Kafka.
-- [ ] A Gatling test of authorise-and-capture across both services; record measured numbers with hardware and method.
+- [x] A Gatling test of authorise-and-capture across both services; record measured numbers with hardware and method.

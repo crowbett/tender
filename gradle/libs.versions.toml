@@ -9,6 +9,7 @@ errorprone = "2.53.0"
 nullaway = "0.14.4"
 resilience4j = "2.4.0"
 jsr305 = "3.0.2"
+gatling-plugin = "3.16.1"
 
 [libraries]
 spring-modulith-bom = { module = "org.springframework.modulith:spring-modulith-bom", version.ref = "spring-modulith" }
@@ -24,3 +25,4 @@ spring-boot = { id = "org.springframework.boot", version.ref = "spring-boot" }
 spring-dependency-management = { id = "io.spring.dependency-management", version.ref = "spring-dependency-management" }
 spotless = { id = "com.diffplug.spotless", version.ref = "spotless" }
 errorprone = { id = "net.ltgt.errorprone", version.ref = "errorprone-plugin" }
+gatling = { id = "io.gatling.gradle", version.ref = "gatling-plugin" }
