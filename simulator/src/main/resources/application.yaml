@@ -1,0 +1,20 @@
+spring:
+  application:
+    name: cardsim
+  mvc:
+    problemdetails:
+      enabled: true
+
+server:
+  port: 8090
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health
+
+# Test values: the simulator only ever runs in tests and local demos. Override both with environment variables.
+cardsim:
+  api-key: ${CARDSIM_API_KEY:sim-test-key}
+  callback-secret: ${CARDSIM_CALLBACK_SECRET:sim-callback-secret}
