@@ -4,9 +4,9 @@ Public résumé project: a payment gateway in front of the settle ledger (github
 bar. Every change should be recognisable Java/Spring best practice. Roadmap: `docs/roadmap.md`.
 
 ## Gate and commits
-- Not scaffolded yet: the first T1 slice creates the Gradle build with the same gate as settle.
 - Gate: `mise x -- ./gradlew check` (Spotless, Error Prone + NullAway at -Werror, unit, Modulith, Testcontainers).
   It must pass before every commit. Run `mise x -- ./gradlew spotlessApply` to format.
+- Tender runs on port 8081 so it can run beside settle (8080).
 - Docker must be running for the gate. If it is down, ask the user to start Docker Desktop (it crashes when Claude
   launches it). Never reset, reinstall or prune Docker.
 - Commit each green chunk with a short imperative subject, then `git push`. No Co-Authored-By or any Claude

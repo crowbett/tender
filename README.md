@@ -3,7 +3,8 @@
 A payment gateway in front of [settle](https://github.com/crowbett/settle), the double-entry ledger it uses as its book
 of record. Merchants authorise, capture, cancel and refund payments through tender; settle holds and moves the money.
 
-**Status: planned, no code yet.** The plan of record is [docs/roadmap.md](docs/roadmap.md).
+**Status: planned.** The build, gate and CI are in place, with no payment code yet. The plan of record is
+[docs/roadmap.md](docs/roadmap.md).
 
 What it is meant to show, on top of what settle already proves:
 

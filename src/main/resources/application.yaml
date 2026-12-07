@@ -1,0 +1,13 @@
+spring:
+  application:
+    name: tender
+  threads:
+    virtual:
+      enabled: true
+  mvc:
+    problemdetails:
+      enabled: true
+
+server:
+  # Settle takes 8080 when both run on one machine.
+  port: 8081
