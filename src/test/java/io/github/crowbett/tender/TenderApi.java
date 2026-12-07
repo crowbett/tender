@@ -159,6 +159,19 @@ public final class TenderApi {
         return send(MockMvcRequestBuilders.get("/api/v1/payments/" + payment + "/refunds"), merchant.apiKey());
     }
 
+    /** Registers the merchant's webhook endpoint; the answer holds the signing secret. */
+    public Response registerWebhook(Merchant merchant, String url) {
+        return send(
+                MockMvcRequestBuilders.put("/api/v1/webhook-endpoint")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(json.writeValueAsString(Map.of("url", url))),
+                merchant.apiKey());
+    }
+
+    public Response get(Merchant merchant, String path) {
+        return send(MockMvcRequestBuilders.get(path), merchant.apiKey());
+    }
+
     /** Hands tender a provider callback: {@code body} exactly as signed, with no API key. */
     public Response callback(byte[] body, @Nullable String signature) {
         MockHttpServletRequestBuilder request = MockMvcRequestBuilders.post("/api/v1/provider/callbacks")

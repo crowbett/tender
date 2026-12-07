@@ -43,6 +43,9 @@ class SecurityConfiguration {
                         .hasRole(Caller.OPERATOR)
                         .requestMatchers("/api/v1/customers", "/api/v1/customers/**")
                         .hasRole(Caller.OPERATOR)
+                        .requestMatchers(
+                                "/api/v1/webhook-endpoint", "/api/v1/webhook-events", "/api/v1/webhook-events/**")
+                        .hasRole(Caller.MERCHANT)
                         .requestMatchers(HttpMethod.GET, "/api/v1/payments/**")
                         .hasRole(Caller.MERCHANT)
                         .requestMatchers(HttpMethod.POST, "/api/v1/payments", "/api/v1/payments/**")

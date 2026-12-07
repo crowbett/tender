@@ -9,6 +9,7 @@ public enum ProblemType {
     ACCESS_DENIED(403, "Access denied"),
     NOT_FOUND(404, "Not found"),
     CURRENCY_MISMATCH(422, "Currency mismatch"),
+    INVALID_WEBHOOK_URL(422, "Invalid webhook URL"),
     IDEMPOTENCY_KEY_REUSED(422, "Idempotency key reused"),
     PAYMENT_NOT_AUTHORIZED(409, "Payment not authorized"),
     PAYMENT_NOT_CAPTURED(409, "Payment not captured"),

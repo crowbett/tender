@@ -45,6 +45,7 @@ dependencies {
     implementation(libs.resilience4j.retry)
     compileOnly(libs.jsr305)
     testCompileOnly(libs.jsr305)
+    testImplementation(project(":verifier"))
     implementation("org.springframework.boot:spring-boot-starter-actuator")
     implementation("org.springframework.boot:spring-boot-starter-flyway")
     implementation("org.springframework.boot:spring-boot-starter-jdbc")

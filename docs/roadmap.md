@@ -44,9 +44,9 @@ proven by a test that fails when the code is broken, and performance numbers onl
 - [x] Timeouts, retries with backoff and a circuit breaker on provider calls (Resilience4j), each failure mode tested.
 
 ## T3: merchant webhooks
-- [ ] Payment events reach merchant endpoints from a transactional outbox: HMAC-SHA256 signed with a timestamp,
+- [x] Payment events reach merchant endpoints from a transactional outbox: HMAC-SHA256 signed with a timestamp,
   retried with exponential backoff, recorded per attempt and replayable on request.
-- [ ] Done when: an endpoint that fails, times out or is slow still receives every event at least once, and the
+- [x] Done when: an endpoint that fails, times out or is slow still receives every event at least once, and the
   verification sample rejects a tampered body or a stale timestamp.
 
 ## T4: both services together

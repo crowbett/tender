@@ -10,12 +10,17 @@ import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 import org.jspecify.annotations.Nullable;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
-/** Payments, their operations and refunds in tender's database. Writes join the caller's transaction. */
+/**
+ * Payments, their operations and refunds in tender's database. Writes join the caller's transaction. Every change of a
+ * payment's status, and every refund's outcome, publishes a {@link PaymentEvent} in that transaction, as a Spring Data
+ * repository publishes its aggregates' events: no caller can change a payment without the event.
+ */
 @Component
 class PaymentStore {
 
@@ -28,9 +33,11 @@ class PaymentStore {
             settle_transfer_id, provider_reference, failure, created_at""";
 
     private final JdbcClient jdbc;
+    private final ApplicationEventPublisher events;
 
-    PaymentStore(JdbcClient jdbc) {
+    PaymentStore(JdbcClient jdbc, ApplicationEventPublisher events) {
         this.jdbc = jdbc;
+        this.events = events;
     }
 
     @Transactional(propagation = Propagation.MANDATORY)
@@ -89,6 +96,7 @@ class PaymentStore {
                 settlePendingId,
                 "expires",
                 utc(expiresAt));
+        changed(id, at);
     }
 
     @Transactional(propagation = Propagation.MANDATORY)
@@ -101,21 +109,25 @@ class PaymentStore {
                 providerAuthorizationId,
                 "expires",
                 utc(expiresAt));
+        changed(id, at);
     }
 
     @Transactional(propagation = Propagation.MANDATORY)
     void declined(UUID id, String reason, Instant at) {
         update(id, "status = 'DECLINED', decline_reason = :reason", at, "reason", reason);
+        changed(id, at);
     }
 
     @Transactional(propagation = Propagation.MANDATORY)
     void captured(UUID id, long amount, Instant at) {
         update(id, "status = 'CAPTURED', captured_amount = :amount", at, "amount", amount);
+        changed(id, at);
     }
 
     @Transactional(propagation = Propagation.MANDATORY)
     void moved(UUID id, PaymentStatus status, Instant at) {
         update(id, "status = :status", at, "status", status.name());
+        changed(id, at);
     }
 
     /** Adds {@code delta} (negative to give back a failed refund's share) to the refunded total. */
@@ -195,12 +207,15 @@ class PaymentStore {
                         update payment_operation set state = 'SUCCEEDED', settle_transfer_id = :transfer,
                             provider_reference = :reference, completed_at = :at
                         where id = :id and state = 'PENDING'
+                        returning kind, payment_id, merchant_id
                         """)
                 .param("transfer", settleTransferId, Types.OTHER)
                 .param("reference", providerReference, Types.VARCHAR)
                 .param("at", utc(at))
                 .param("id", operationId)
-                .update();
+                .query(PaymentStore::completed)
+                .optional()
+                .ifPresent(completed -> refundCompleted(operationId, completed, at));
     }
 
     @Transactional(propagation = Propagation.MANDATORY)
@@ -208,7 +223,38 @@ class PaymentStore {
         jdbc.sql("""
                         update payment_operation set state = 'FAILED', failure = ?, completed_at = ?
                         where id = ? and state = 'PENDING'
-                        """).params(failure, utc(at), operationId).update();
+                        returning kind, payment_id, merchant_id
+                        """)
+                .params(failure, utc(at), operationId)
+                .query(PaymentStore::completed)
+                .optional()
+                .ifPresent(completed -> refundCompleted(operationId, completed, at));
+    }
+
+    /** What an operation that just completed was, to tell whether a refund's outcome needs publishing. */
+    private record Completed(Operation.Kind kind, UUID paymentId, UUID merchantId) {}
+
+    private static Completed completed(ResultSet rs, int row) throws SQLException {
+        return new Completed(
+                Operation.Kind.valueOf(rs.getString("kind")),
+                rs.getObject("payment_id", UUID.class),
+                rs.getObject("merchant_id", UUID.class));
+    }
+
+    private void refundCompleted(UUID operationId, Completed completed, Instant at) {
+        if (completed.kind() != Operation.Kind.REFUND) {
+            return;
+        }
+        RefundView refund = refunds(completed.paymentId()).stream()
+                .filter(r -> r.id().equals(operationId))
+                .findFirst()
+                .orElseThrow();
+        events.publishEvent(PaymentEvent.of(completed.merchantId(), refund, at));
+    }
+
+    /** Publishes the payment as {@code update} left it. */
+    private void changed(UUID id, Instant at) {
+        events.publishEvent(PaymentEvent.of(find(id).orElseThrow().toView(), at));
     }
 
     /**
