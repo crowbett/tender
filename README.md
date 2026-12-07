@@ -1,9 +1,9 @@
 # tender
 
 A payment gateway in front of [settle](https://github.com/crowbett/settle), the double-entry ledger it uses as its book
-of record. Merchants authorise, capture, cancel and refund payments through tender; settle holds and moves the money.
-
-**Status:** T1 (wallets), T2 (cards), T3 (webhooks) and T4 (both services together) are done. Plan: [docs/roadmap.md](docs/roadmap.md).
+of record: merchants authorise, capture, cancel and refund through tender; settle holds and moves the money. T1 to T4
+are done ([roadmap](docs/roadmap.md)); each money, concurrency, recovery, signature and address guarantee below was
+proven by breaking the code once and watching its test fail.
 
 ## What it shows
 
@@ -13,47 +13,44 @@ of record. Merchants authorise, capture, cancel and refund payments through tend
 - **Cards through a provider** (a simulator, run as a container). Calls retry with their key behind a circuit breaker,
   and one that timed out is looked up before tender decides, so a card is never charged twice. The provider's
   callbacks are HMAC-signed with a timestamp; each is applied once and only ever moves a payment forward.
-- **Money moves once.** Each settle call is recorded before it is made, keyed from the merchant's key, so recovery or a
-  retry repeats it and settle replays its answer. A trigger enforces the state machine (checked against the code for
-  all 30 pairs of states); a racing capture and cancel cannot both win, and racing refunds never exceed the capture.
-- **Webhooks from an outbox,** queued in the payment's transaction, HMAC-signed, sent only to public addresses,
-  retried for about two days, every attempt recorded, replayable. [`verifier/`](verifier) is the sample to copy.
-- **Callers and contract.** Merchants and operators use API keys stored only as SHA-256 hashes; tender calls settle as
-  an OAuth2 client. It never reads settle's database: tests run the released `ghcr.io/crowbett/settle:0.3.0` image.
-- **One trace end to end,** from the merchant's request through tender, settle and settle's Kafka event back to
-  tender; a test and CI's compose run (in Jaeger) both check every hop is in the trace.
+- **Money moves once.** Each settle call is recorded before it is made, keyed from the merchant's key, so recovery
+  repeats it and settle replays its answer, even when settle went silent mid-call (cut off through Toxiproxy in tests).
+  A trigger enforces the state machine; a racing capture and cancel cannot both win, nor refunds exceed the capture.
+- **Webhooks from an outbox,** queued in the payment's transaction, HMAC-signed, retried for about two days, every
+  attempt recorded, replayable. They reach public addresses only, checked in the DNS lookup each connection uses, so
+  DNS rebinding cannot reach tender's network. [`verifier/`](verifier) is the sample to copy.
+- **Contract.** Tender is settle's OAuth2 client, never reads its database, and is tested against released settle 0.3.0.
+- **One trace end to end:** request, tender, settle, settle's Kafka event, tender; checked by a test and in CI (Jaeger).
 
 ## API
 
 | Call | Caller | Notes |
 |---|---|---|
-| `POST /api/v1/merchants`, `POST /api/v1/customers`, `GET /api/v1/customers/{id}` | operator | a merchant comes with its API key |
-| `POST /api/v1/payments` | merchant | `customerId` (wallet) or `card` (provider token), `amount`, `currency` |
+| `POST /api/v1/merchants`, `POST /api/v1/customers`, `GET /api/v1/customers/{id}` | operator | a merchant comes with its API key, stored only as a SHA-256 hash |
+| `POST /api/v1/payments` | merchant | `customerId` (wallet) or `card` (provider token), `amount` in minor units, `currency` |
 | `POST /api/v1/payments/{id}/capture`, `/cancel`, `/refunds`; `GET` the payment and its refunds | merchant | capture takes an optional smaller `amount` |
 | `PUT`/`GET /api/v1/webhook-endpoint`; `GET /api/v1/webhook-events`, `/{id}`; `POST /{id}/replay` | merchant | registering returns the signing secret, once |
 | `POST /api/v1/provider/callbacks` | card provider | no key: a `Cardsim-Signature` HMAC, within five minutes |
 
-Every `POST` that changes a payment needs an `Idempotency-Key`; repeating it returns the first result with
-`Idempotent-Replayed: true`, or `409 request-in-progress` while the first is still waiting for settle. Errors are
-RFC 9457 problem details. Amounts are integers in minor units.
+Every `POST` that changes a payment needs an `Idempotency-Key`; a repeat replays the first result, marked
+`Idempotent-Replayed: true`, or gets `409 request-in-progress` while the first still waits on settle. RFC 9457 errors.
 
 ## Performance
 
-Measured with `src/gatling` against the compose stack on an Apple M3 Pro (12 cores, 18 GB; Docker VM 12 CPUs, 8 GB),
-Gatling on the same machine: closed model, 60 s per run after a warm-up. Each client authorises a wallet payment (one
-of 1,000 customers to one of 10 merchants) and captures it: two calls to tender, each one to settle; 1 in 10 traced.
+Measured with `src/gatling` against a fresh compose stack on an Apple M3 Pro (12 cores, 18 GB; Docker VM 12 CPUs,
+8 GB), Gatling on the same machine: closed model, 60 s per run after a warm-up. Each client authorises a wallet payment
+(one of 1,000 customers to one of 10 merchants) and captures it: two calls to tender, each one to settle.
 
 | Concurrent clients | Payments/s | p50 per call | p95    | p99    | Failed |
 |--------------------|------------|--------------|--------|--------|--------|
-| 16                 | 351        | 21 ms        | 33 ms  | 44 ms  | 0      |
-| 32                 | 381        | 38 ms        | 71 ms  | 92 ms  | 0      |
-| 64                 | 319        | 82 ms        | 206 ms | 339 ms | 0      |
+| 16                 | 328        | 23 ms        | 36 ms  | 50 ms  | 0      |
+| 32                 | 379        | 37 ms        | 78 ms  | 113 ms | 0      |
+| 64                 | 388        | 67 ms        | 165 ms | 227 ms | 0      |
 
-After 72,192 payments: all captured, no hold left open, and each merchant's settle balance equals tender's captures.
+Throughput levels off near 380/s (containers on ~9 of 12 cores beside Gatling); more clients only queue, and runs vary
+by ~10%. After 71,677 payments none was left open and each merchant's settle balance equalled its captures.
 
-## Run and test it
-
-Needs JDK 25 (`mise install`) and Docker. Wallets are funded from outside tender, by another settle client.
+## Run and test it (JDK 25 from `mise install`, and Docker)
 
 ```sh
 ./gradlew check         # formatting, Error Prone + NullAway, Modulith module boundaries, integration tests
@@ -61,5 +58,3 @@ Needs JDK 25 (`mise install`) and Docker. Wallets are funded from outside tender
 scripts/trace-check.sh  # one payment: tender :8081 -> settle 0.3.0 :8080 -> Kafka -> tender; Jaeger on :16686
 ./gradlew gatlingRun    # the load test above, against that stack
 ```
-
-Each money, concurrency, recovery and signature guarantee above was also proven by breaking the code once.

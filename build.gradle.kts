@@ -12,7 +12,8 @@ plugins {
 }
 
 group = "io.github.crowbett"
-version = "0.1.0-SNAPSHOT"
+// Releases pass the version from their tag (see .github/workflows/release.yml); local builds are snapshots.
+version = providers.gradleProperty("releaseVersion").getOrElse("0.1.0-SNAPSHOT")
 description = "Payment gateway in front of the settle ledger"
 
 java {
@@ -118,6 +119,8 @@ tasks.named<JavaExec>("bootTestRun") {
 // ./gradlew bootBuildImage builds tender:latest with Cloud Native Buildpacks; compose.yaml runs it with --profile stack.
 tasks.bootBuildImage {
     imageName = "tender"
+    // Links an image pushed to GitHub's container registry to this repository.
+    environment.put("BP_OCI_SOURCE", "https://github.com/crowbett/tender")
 }
 
 tasks.jacocoTestReport {

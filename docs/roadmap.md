@@ -60,3 +60,10 @@ proven by a test that fails when the code is broken, and performance numbers onl
 - [x] Webhooks go only to public addresses, checked at registration and inside the DNS lookup each delivery's
   connection uses, so a name that turns private after the check (DNS rebinding) is refused too.
 - [x] Least privilege at settle: tender opens clearing accounts with settle 0.3.0's `accounts:system`, not `admin`.
+- [x] Load measured again on settle 0.3.0: throughput levels off near 380 payments/s from 32 clients. Not hot merchant
+  rows (100 merchants instead of 10 changed little) nor settle's connection pool (20 instead of 10 changed nothing);
+  the machine is near its 12 cores, and Postgres commits are part of it (synchronous commit off gave ~19% more).
+
+## v0.1.0: first release
+- [ ] A `v*` tag runs the gate, smoke-tests the image natively on amd64 and arm64 (a traced payment through the
+  compose stack) and publishes `ghcr.io/crowbett/tender:<version>`.
