@@ -2,6 +2,7 @@ package io.github.crowbett.tender.webhook;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import io.github.crowbett.tender.IntegrationTest;
 import io.github.crowbett.tender.TenderApi;
@@ -11,6 +12,7 @@ import io.github.crowbett.tender.TenderApi.Response;
 import io.github.crowbett.tender.WebhookReceiver;
 import io.github.crowbett.tender.payment.PaymentEvent;
 import io.github.crowbett.webhookverifier.WebhookVerifier;
+import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneOffset;
@@ -28,6 +30,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.transaction.support.TransactionTemplate;
+import org.springframework.web.client.RestClient;
 import tools.jackson.databind.JsonNode;
 
 /**
@@ -59,6 +62,18 @@ class WebhookTest {
 
     @Autowired
     ApplicationEventPublisher events;
+
+    @Autowired
+    WebhookEndpoints endpoints;
+
+    @Autowired
+    WebhookProperties properties;
+
+    @Autowired
+    RestClient.Builder restClient;
+
+    @Autowired
+    Clock clock;
 
     @Test
     void everyPaymentChangeReachesTheEndpointSignedWithTheMerchantsSecret() {
@@ -309,6 +324,53 @@ class WebhookTest {
         assertThat(registered.text("secret")).startsWith("whsec_");
         assertThat(api.get(merchant, "/api/v1/webhook-endpoint").body().has("secret"))
                 .isFalse();
+    }
+
+    /**
+     * Tests allow private networks, since the receiver runs on this machine; here they are refused. An endpoint on a
+     * private address is refused at registration, and one whose host has come to resolve to one is never called: the
+     * attempt fails and is retried, and the same event reaches the endpoint once sending there is allowed again.
+     */
+    @Test
+    void anEndpointOnAPrivateNetworkIsRefusedAndNeverCalled() {
+        WebhookProperties strict = new WebhookProperties(
+                properties.connectTimeout(),
+                properties.readTimeout(),
+                properties.initialBackoff(),
+                properties.maxBackoff(),
+                properties.maxAttempts(),
+                properties.lease(),
+                properties.batchSize(),
+                properties.requireHttps(),
+                false);
+        WebhookTargets publicOnly = new WebhookTargets(strict);
+        Merchant merchant = api.openMerchant();
+
+        assertThatThrownBy(() -> new WebhookEndpoints(jdbc, strict, publicOnly)
+                        .register(merchant.id(), "http://169.254.169.254/latest/meta-data", Instant.now()))
+                .isInstanceOf(WebhookEndpoints.InvalidUrl.class)
+                .hasMessageContaining("not a public address");
+
+        String endpoint = receiver.newEndpoint();
+        api.registerWebhook(merchant, endpoint);
+        api.authorized(merchant, api.openCustomer(1_000), 500);
+        new WebhookDispatcher(outbox, endpoints, publicOnly, strict, restClient, clock).dispatch();
+
+        assertThat(receiver.received(endpoint)).isEmpty();
+        UUID id = jdbc.sql("select id from webhook_event where merchant_id = ?")
+                .param(merchant.id())
+                .query(UUID.class)
+                .single();
+        Response event = api.get(merchant, "/api/v1/webhook-events/" + id);
+        assertThat(event.text("status")).isEqualTo("PENDING");
+        assertThat(event.body().path("attempts").get(0).path("error").asString())
+                .isEqualTo("the webhook URL's host is not a public address");
+
+        dispatchUntilQuiet();
+
+        assertThat(receiver.received(endpoint))
+                .extracting(WebhookReceiver.Delivery::id)
+                .containsExactly(id.toString());
     }
 
     /** Runs the dispatcher until no event is due, as the schedule would, with retries due at once in these tests. */

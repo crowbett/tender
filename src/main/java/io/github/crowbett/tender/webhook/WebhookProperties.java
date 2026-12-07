@@ -17,6 +17,8 @@ import org.springframework.boot.context.properties.bind.DefaultValue;
  *     so it must outlast a delivery
  * @param batchSize how many due events one dispatch claims
  * @param requireHttps whether endpoints must use https; only local development and tests turn it off
+ * @param allowPrivateNetworks whether endpoints may resolve to loopback, private or link-local addresses; only local
+ *     development and tests turn it on (see {@link WebhookTargets})
  */
 @ConfigurationProperties("tender.webhooks")
 record WebhookProperties(
@@ -27,7 +29,8 @@ record WebhookProperties(
         @DefaultValue("20") int maxAttempts,
         @DefaultValue("1m") Duration lease,
         @DefaultValue("20") int batchSize,
-        @DefaultValue("true") boolean requireHttps) {
+        @DefaultValue("true") boolean requireHttps,
+        @DefaultValue("false") boolean allowPrivateNetworks) {
 
     WebhookProperties {
         if (lease.compareTo(connectTimeout.plus(readTimeout)) <= 0) {

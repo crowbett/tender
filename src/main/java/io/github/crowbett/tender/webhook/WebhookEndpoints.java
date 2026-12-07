@@ -28,17 +28,19 @@ class WebhookEndpoints {
 
     private final JdbcClient jdbc;
     private final WebhookProperties properties;
+    private final WebhookTargets targets;
 
-    WebhookEndpoints(JdbcClient jdbc, WebhookProperties properties) {
+    WebhookEndpoints(JdbcClient jdbc, WebhookProperties properties, WebhookTargets targets) {
         this.jdbc = jdbc;
         this.properties = properties;
+        this.targets = targets;
     }
 
     /**
      * Sets the merchant's endpoint and gives it a new secret, which is returned only here: registering again rotates
-     * it. Events not yet delivered go to the new endpoint, signed with the new secret.
+     * it. Events not yet delivered go to the new endpoint, signed with the new secret. One statement, so no transaction:
+     * checking the URL resolves its host, which should not hold a database connection while DNS answers.
      */
-    @Transactional
     Endpoint register(UUID merchantId, String requested, Instant at) {
         URI url = parse(requested);
         String secret = WebhookSignature.newSecret();
@@ -68,9 +70,8 @@ class WebhookEndpoints {
     }
 
     /**
-     * An absolute http(s) URL with a host and no credentials in it, and https unless turned off. The URL is the
-     * merchant's own; a deployment that must also keep merchants off its private network would resolve and check the
-     * address at delivery time.
+     * An absolute http(s) URL with a host and no credentials in it, https unless turned off, and a host tender may send
+     * to: a public address (see {@link WebhookTargets}), checked again before each delivery.
      */
     private URI parse(String requested) {
         URI url;
@@ -89,6 +90,9 @@ class WebhookEndpoints {
         if (properties.requireHttps() && !scheme.equals("https")) {
             throw new InvalidUrl("the webhook URL must use https");
         }
+        targets.refusal(url).ifPresent(reason -> {
+            throw new InvalidUrl(reason);
+        });
         return url;
     }
 }

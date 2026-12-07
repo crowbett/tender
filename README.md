@@ -16,8 +16,8 @@ of record. Merchants authorise, capture, cancel and refund payments through tend
 - **Money moves once.** Each settle call is recorded before it is made, keyed from the merchant's key, so recovery or a
   retry repeats it and settle replays its answer. A trigger enforces the state machine (checked against the code for
   all 30 pairs of states); a racing capture and cancel cannot both win, and racing refunds never exceed the capture.
-- **Webhooks from an outbox,** queued in the payment's transaction, HMAC-signed, retried with backoff for about two
-  days, every attempt recorded, replayable on request. [`verifier/`](verifier) is the sample a merchant copies.
+- **Webhooks from an outbox,** queued in the payment's transaction, HMAC-signed, sent only to public addresses,
+  retried for about two days, every attempt recorded, replayable. [`verifier/`](verifier) is the sample to copy.
 - **Callers and contract.** Merchants and operators use API keys stored only as SHA-256 hashes; tender calls settle as
   an OAuth2 client. It never reads settle's database: tests run the released `ghcr.io/crowbett/settle:0.2.1` image.
 - **One trace end to end,** from the merchant's request through tender, settle and settle's Kafka event back to

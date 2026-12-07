@@ -41,7 +41,8 @@ class WebhookBackoffTest {
                         20,
                         Duration.ofSeconds(7),
                         20,
-                        true))
+                        true,
+                        false))
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessageContaining("must outlast a delivery");
     }

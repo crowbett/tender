@@ -43,9 +43,10 @@ services:
       TENDER_PROVIDER_API_KEY: demo-provider-key
       TENDER_PROVIDER_CALLBACK_SECRET: demo-callback-secret
       TENDER_PROVIDER_CALLBACK_URL: http://tender:8081/api/v1/provider/callbacks
-      # Demo values: a well-known operator key, and webhooks allowed to plain-http endpoints.
+      # Demo values: a well-known operator key, and webhooks allowed to plain-http endpoints on private networks.
       TENDER_SECURITY_OPERATOR_KEY: tk_demooperator_demo-operator-secret
       TENDER_WEBHOOKS_REQUIRE_HTTPS: "false"
+      TENDER_WEBHOOKS_ALLOW_PRIVATE_NETWORKS: "true"
       MANAGEMENT_OPENTELEMETRY_TRACING_EXPORT_OTLP_ENDPOINT: http://jaeger:4318/v1/traces
 
   settle:
