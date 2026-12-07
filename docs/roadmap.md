@@ -92,3 +92,7 @@ balance in settle is backed only by the clearing account's claim on the network.
 - [x] Done when: tests show a clean file leaves the report at zero difference, importing a file again changes nothing,
   a file posted while settle is cut off finishes once by recovery, each discrepancy kind is found and resolved, and a
   payout never runs twice nor pays out unsettled card money.
+
+## v0.2.0: settlement and payouts (done)
+- [x] T5 released as `ghcr.io/crowbett/tender:0.2.0` (amd64, arm64), still on settle 0.3.0; its API only adds calls and
+  fields, and the webhook body adds a `payout` member for `payout.paid`.
