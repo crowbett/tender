@@ -157,10 +157,15 @@ class PaymentStore {
     /** Read inside the transaction that holds its payment's lock, which is what serialises changes to it. */
     @Transactional(propagation = Propagation.MANDATORY)
     Operation operation(UUID id) {
+        return findOperation(id).orElseThrow();
+    }
+
+    @Transactional(propagation = Propagation.MANDATORY)
+    Optional<Operation> findOperation(UUID id) {
         return jdbc.sql("select " + OPERATION_COLUMNS + " from payment_operation where id = ?")
                 .param(id)
                 .query(PaymentStore::operation)
-                .single();
+                .optional();
     }
 
     /**

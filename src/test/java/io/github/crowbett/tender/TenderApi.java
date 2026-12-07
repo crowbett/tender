@@ -159,6 +159,17 @@ public final class TenderApi {
         return send(MockMvcRequestBuilders.get("/api/v1/payments/" + payment + "/refunds"), merchant.apiKey());
     }
 
+    /** Hands tender a provider callback: {@code body} exactly as signed, with no API key. */
+    public Response callback(byte[] body, @Nullable String signature) {
+        MockHttpServletRequestBuilder request = MockMvcRequestBuilders.post("/api/v1/provider/callbacks")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(body);
+        if (signature != null) {
+            request.header("Cardsim-Signature", signature);
+        }
+        return send(request, null);
+    }
+
     public Response post(String path, @Nullable String apiKey, @Nullable String key, @Nullable Object body) {
         MockHttpServletRequestBuilder request =
                 MockMvcRequestBuilders.post(path).contentType(MediaType.APPLICATION_JSON);

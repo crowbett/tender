@@ -1,5 +1,6 @@
 package io.github.crowbett.tender;
 
+import java.io.IOException;
 import java.nio.file.Path;
 import java.time.Duration;
 import org.springframework.boot.test.context.TestConfiguration;
@@ -13,6 +14,7 @@ import org.testcontainers.images.builder.ImageFromDockerfile;
 import org.testcontainers.kafka.KafkaContainer;
 import org.testcontainers.postgresql.PostgreSQLContainer;
 import org.testcontainers.utility.DockerImageName;
+import tools.jackson.databind.json.JsonMapper;
 
 /**
  * Tender's own Postgres, plus the released settle image it is pinned to and the Postgres and Kafka settle needs. Tender
@@ -89,9 +91,17 @@ public class TestcontainersConfiguration {
                         .withStartupTimeout(Duration.ofMinutes(2)));
     }
 
-    /** The simulator's jar, which the build passes in; run the tests through Gradle to get it. */
     @Bean
-    GenericContainer<?> cardsimContainer() {
+    CallbackInbox callbackInbox(JsonMapper json) throws IOException {
+        return new CallbackInbox(json);
+    }
+
+    /**
+     * The simulator's jar, which the build passes in; run the tests through Gradle to get it. Takes the inbox so the host
+     * port it listens on is exposed before the container starts.
+     */
+    @Bean
+    GenericContainer<?> cardsimContainer(CallbackInbox callbackInbox) {
         String jar = System.getProperty("tender.simulator.jar");
         if (jar == null) {
             throw new IllegalStateException("tender.simulator.jar is unset: run the tests with ./gradlew test");
@@ -115,8 +125,9 @@ public class TestcontainersConfiguration {
     }
 
     @Bean
-    DynamicPropertyRegistrar providerProperties(GenericContainer<?> cardsimContainer) {
+    DynamicPropertyRegistrar providerProperties(GenericContainer<?> cardsimContainer, CallbackInbox callbackInbox) {
         return registry -> {
+            registry.add("tender.provider.callback-url", callbackInbox::url);
             registry.add("tender.provider.base-url", () -> cardsimBaseUrl(cardsimContainer));
             registry.add("tender.provider.api-key", () -> PROVIDER_API_KEY);
             registry.add("tender.provider.callback-secret", () -> PROVIDER_CALLBACK_SECRET);

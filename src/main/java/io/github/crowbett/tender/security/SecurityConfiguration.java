@@ -36,6 +36,9 @@ class SecurityConfiguration {
                         errors -> errors.authenticationEntryPoint(problems).accessDeniedHandler(problems))
                 .authorizeHttpRequests(requests -> requests.requestMatchers(EndpointRequest.to("health", "info"))
                         .permitAll()
+                        // The provider signs its callbacks instead of sending a key; the endpoint checks the signature.
+                        .requestMatchers(HttpMethod.POST, "/api/v1/provider/callbacks")
+                        .permitAll()
                         .requestMatchers("/api/v1/merchants", "/api/v1/merchants/**")
                         .hasRole(Caller.OPERATOR)
                         .requestMatchers("/api/v1/customers", "/api/v1/customers/**")
