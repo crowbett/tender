@@ -13,13 +13,15 @@ import org.testcontainers.containers.wait.strategy.Wait;
 import org.testcontainers.images.builder.ImageFromDockerfile;
 import org.testcontainers.kafka.KafkaContainer;
 import org.testcontainers.postgresql.PostgreSQLContainer;
+import org.testcontainers.toxiproxy.ToxiproxyContainer;
 import org.testcontainers.utility.DockerImageName;
 import tools.jackson.databind.json.JsonMapper;
 
 /**
  * Tender's own Postgres, plus the released settle image it is pinned to and the Postgres and Kafka settle needs. Tender
- * talks to settle only as any client would: over HTTP with its own OAuth2 client, and by reading settle's topics. The
- * card provider is the simulator, built from this repository into an image.
+ * talks to settle only as any client would: over HTTP with its own OAuth2 client, through a proxy a test can cut (see
+ * {@link SettleOutage}), and by reading settle's topics. The card provider is the simulator, built from this repository
+ * into an image.
  */
 @TestConfiguration(proxyBeanMethods = false)
 public class TestcontainersConfiguration {
@@ -37,6 +39,7 @@ public class TestcontainersConfiguration {
     public static final String PROVIDER_CALLBACK_SECRET = "provider-test-callback-secret";
 
     private static final String KAFKA_LISTENER = "kafka:19092";
+    private static final String SETTLE_ADDRESS = "settle:8080";
     private static final int CARDSIM_PORT = 8090;
 
     @Bean
@@ -74,6 +77,7 @@ public class TestcontainersConfiguration {
             Network settleNetwork, PostgreSQLContainer settlePostgresContainer, KafkaContainer kafkaContainer) {
         return new GenericContainer<>(DockerImageName.parse(SETTLE_IMAGE))
                 .withNetwork(settleNetwork)
+                .withNetworkAliases("settle")
                 .dependsOn(settlePostgresContainer, kafkaContainer)
                 .withExposedPorts(8080)
                 .withEnv("SPRING_DATASOURCE_URL", "jdbc:postgresql://settle-db:5432/settle")
@@ -89,6 +93,19 @@ public class TestcontainersConfiguration {
                 .waitingFor(Wait.forHttp("/actuator/health/readiness")
                         .forStatusCode(200)
                         .withStartupTimeout(Duration.ofMinutes(2)));
+    }
+
+    @Bean
+    ToxiproxyContainer settleProxyContainer(Network settleNetwork) {
+        return new ToxiproxyContainer(DockerImageName.parse("ghcr.io/shopify/toxiproxy:2.13.0"))
+                .withNetwork(settleNetwork);
+    }
+
+    /** Takes the settle container only so it has started before tender is pointed at it. */
+    @Bean
+    SettleOutage settleOutage(ToxiproxyContainer settleProxyContainer, GenericContainer<?> settleContainer)
+            throws IOException {
+        return SettleOutage.create(settleProxyContainer, SETTLE_ADDRESS);
     }
 
     @Bean
@@ -139,9 +156,9 @@ public class TestcontainersConfiguration {
     }
 
     @Bean
-    DynamicPropertyRegistrar settleProperties(GenericContainer<?> settleContainer) {
+    DynamicPropertyRegistrar settleProperties(SettleOutage settleOutage) {
         return registry -> {
-            registry.add("tender.settle.base-url", () -> settleBaseUrl(settleContainer));
+            registry.add("tender.settle.base-url", settleOutage::baseUrl);
             registry.add("spring.security.oauth2.client.registration.settle.client-secret", () -> TENDER_CLIENT_SECRET);
             registry.add(
                     "spring.security.oauth2.client.registration.settle-admin.client-secret",

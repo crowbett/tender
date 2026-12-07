@@ -71,6 +71,7 @@ dependencies {
     testImplementation("org.testcontainers:testcontainers-junit-jupiter")
     testImplementation("org.testcontainers:testcontainers-kafka")
     testImplementation("org.testcontainers:testcontainers-postgresql")
+    testImplementation("org.testcontainers:testcontainers-toxiproxy")
     testRuntimeOnly("org.junit.platform:junit-platform-launcher")
 
     gatlingImplementation("tools.jackson.core:jackson-databind")
