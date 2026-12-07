@@ -1,7 +1,7 @@
 # tender
 
 A payment gateway in front of [settle](https://github.com/crowbett/settle), the double-entry ledger it uses as its book
-of record: merchants authorise, capture, cancel and refund through tender; settle holds and moves the money. T1 to T4
+of record: merchants authorise, capture, cancel and refund through tender; settle holds and moves the money. T1 to T5
 are done ([roadmap](docs/roadmap.md)); each money, concurrency, recovery, signature and address guarantee below was
 proven by breaking the code once and watching its test fail. Image: `ghcr.io/crowbett/tender:0.1.1` (amd64, arm64).
 
@@ -16,9 +16,10 @@ proven by breaking the code once and watching its test fail. Image: `ghcr.io/cro
 - **Money moves once.** Each settle call is recorded before it is made, keyed from the merchant's key, so recovery
   repeats it and settle replays its answer, even when settle went silent mid-call (cut off through Toxiproxy in tests).
   A trigger enforces the state machine; a racing capture and cancel cannot both win, nor refunds exceed the capture.
-- **Webhooks from an outbox,** queued in the payment's transaction, HMAC-signed, retried for about two days, every
-  attempt recorded, replayable. They reach public addresses only, checked in the DNS lookup each connection uses, so
-  DNS rebinding cannot reach tender's network. [`verifier/`](verifier) is the sample to copy.
+- **Webhooks from an outbox,** queued in the change's transaction, HMAC-signed, retried for about two days, replayable;
+  only to public addresses, checked in each connection's DNS lookup (no DNS rebinding). Sample: [`verifier/`](verifier).
+- **Settlement and payouts.** Provider files are imported once, matched line by line and reconciled with clearing in
+  settle; mismatches are resolved or written off. Merchants are paid out once a day, never card money not yet settled.
 - **Contract.** Tender is settle's OAuth2 client, never reads its database, and is tested against released settle 0.3.0.
 - **One trace end to end:** request, tender, settle, settle's Kafka event, tender; checked by a test and in CI (Jaeger).
 
@@ -29,7 +30,8 @@ proven by breaking the code once and watching its test fail. Image: `ghcr.io/cro
 | `POST /api/v1/merchants`, `POST /api/v1/customers`, `GET /api/v1/customers/{id}` | operator | a merchant comes with its API key, stored only as a SHA-256 hash |
 | `POST /api/v1/payments` | merchant | `customerId` (wallet) or `card` (provider token), `amount` in minor units, `currency` |
 | `POST /api/v1/payments/{id}/capture`, `/cancel`, `/refunds`; `GET` the payment and its refunds | merchant | capture takes an optional smaller `amount` |
-| `PUT`/`GET /api/v1/webhook-endpoint`; `GET /api/v1/webhook-events`, `/{id}`; `POST /{id}/replay` | merchant | registering returns the signing secret, once |
+| `PUT`/`GET /api/v1/webhook-endpoint`; `GET /api/v1/webhook-events`, `/{id}`; `POST /{id}/replay`; `GET /api/v1/payouts` | merchant | registering returns the signing secret, once |
+| `POST /api/v1/settlement-files/import`, `/settlement-discrepancies/{id}/write-off`; `GET` files, discrepancies, `/reconciliation/{currency}` | operator | files are also imported every five minutes |
 | `POST /api/v1/provider/callbacks` | card provider | no key: a `Cardsim-Signature` HMAC, within five minutes |
 
 Every `POST` that changes a payment needs an `Idempotency-Key`; a repeat replays the first result, marked

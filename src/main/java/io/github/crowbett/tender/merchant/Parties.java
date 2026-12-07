@@ -28,6 +28,9 @@ public class Parties {
     /** A new merchant and its API key, whose secret is shown only this once. */
     public record NewMerchant(Party merchant, String apiKey) {}
 
+    /** The id {@link #merchants} starts after to list from the first merchant: the nil UUID sorts first. */
+    public static final UUID FIRST = new UUID(0, 0);
+
     private final JdbcClient jdbc;
     private final SettleLedger settle;
     private final ApiKeys keys;
@@ -59,6 +62,14 @@ public class Parties {
 
     public Party merchant(UUID id) {
         return find("merchant", id);
+    }
+
+    /** Up to {@code limit} merchants in id order after {@code after}: a page for jobs that visit them all. */
+    public List<Party> merchants(UUID after, int limit) {
+        return jdbc.sql("""
+                        select id, name, currency, settle_account_id, created_at from merchant
+                        where id > ? order by id limit ?
+                        """).params(after, limit).query(Parties::party).list();
     }
 
     public Party customer(UUID id) {

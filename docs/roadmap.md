@@ -85,10 +85,10 @@ balance in settle is backed only by the clearing account's claim on the network.
   a repeated line, or a capture no file has settled by the grace period. A late line closes its own discrepancy; the
   rest are written off to an adjustments account. A reconciliation report shows clearing's balance in settle beside
   what tender's records say it should be.
-- [ ] Payouts: a scheduled run pays each merchant, once per day, its available balance less card money the network has
+- [x] Payouts: a scheduled run pays each merchant, once per day, its available balance less card money the network has
   not settled yet, from the merchant's settle account to a payouts account. A payout is recorded before its settle call
   and keyed from its id; one that settle refuses (a refund got there first) fails and the next run recomputes it. A
   `payout.paid` webhook tells the merchant.
-- [ ] Done when: tests show a clean file leaves the report at zero difference, importing a file again changes nothing,
+- [x] Done when: tests show a clean file leaves the report at zero difference, importing a file again changes nothing,
   a file posted while settle is cut off finishes once by recovery, each discrepancy kind is found and resolved, and a
   payout never runs twice nor pays out unsettled card money.

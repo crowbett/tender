@@ -4,6 +4,8 @@ import com.fasterxml.jackson.annotation.JsonInclude;
 import io.github.crowbett.tender.payment.PaymentEvent;
 import io.github.crowbett.tender.payment.PaymentView;
 import io.github.crowbett.tender.payment.RefundView;
+import io.github.crowbett.tender.payout.PayoutEvent;
+import io.github.crowbett.tender.payout.PayoutView;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Types;
@@ -24,9 +26,9 @@ import org.springframework.transaction.annotation.Transactional;
 import tools.jackson.databind.json.JsonMapper;
 
 /**
- * The webhook outbox. A payment event for a merchant with an endpoint is written here in the transaction that changed
- * the payment, so an event is queued if and only if its change committed. Dispatchers claim due events with a lease,
- * record each attempt, and either mark the event delivered or schedule its next try.
+ * The webhook outbox. A payment or payout event for a merchant with an endpoint is written here in the transaction
+ * that made the change, so an event is queued if and only if its change committed. Dispatchers claim due events with a
+ * lease, record each attempt, and either mark the event delivered or schedule its next try.
  */
 @Component
 class WebhookOutbox {
@@ -38,7 +40,8 @@ class WebhookOutbox {
             String type,
             Instant createdAt,
             @Nullable PaymentView payment,
-            @Nullable RefundView refund) {}
+            @Nullable RefundView refund,
+            @Nullable PayoutView payout) {}
 
     enum Status {
         PENDING,
@@ -79,22 +82,27 @@ class WebhookOutbox {
     @EventListener
     @Transactional(propagation = Propagation.MANDATORY)
     void on(PaymentEvent event) {
-        if (endpoints.find(event.merchantId()).isEmpty()) {
+        queue(
+                event.merchantId(),
+                new Body(event.id(), event.type(), event.occurredAt(), event.payment(), event.refund(), null));
+    }
+
+    @EventListener
+    @Transactional(propagation = Propagation.MANDATORY)
+    void on(PayoutEvent event) {
+        queue(event.merchantId(), new Body(event.id(), event.type(), event.occurredAt(), null, null, event.payout()));
+    }
+
+    private void queue(UUID merchantId, Body body) {
+        if (endpoints.find(merchantId).isEmpty()) {
             return;
         }
-        String payload = json.writeValueAsString(
-                new Body(event.id(), event.type(), event.occurredAt(), event.payment(), event.refund()));
+        String payload = json.writeValueAsString(body);
         jdbc.sql("""
                         insert into webhook_event (id, merchant_id, type, payload, next_attempt_at, created_at)
                         values (?, ?, ?, ?, ?, ?)
                         """)
-                .params(
-                        event.id(),
-                        event.merchantId(),
-                        event.type(),
-                        payload,
-                        utc(event.occurredAt()),
-                        utc(event.occurredAt()))
+                .params(body.id(), merchantId, body.type(), payload, utc(body.createdAt()), utc(body.createdAt()))
                 .update();
     }
 
