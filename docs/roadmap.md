@@ -57,5 +57,6 @@ proven by a test that fails when the code is broken, and performance numbers onl
 ## Hardening after T4
 - [x] Settle cut off mid-operation (a Toxiproxy proxy in tests): a wallet authorisation, and a card capture whose
   merchant credit gets no answer after the card was charged, both finish once by recovery.
-- [x] Webhooks go only to public addresses, checked at registration and before each delivery.
+- [x] Webhooks go only to public addresses, checked at registration and inside the DNS lookup each delivery's
+  connection uses, so a name that turns private after the check (DNS rebinding) is refused too.
 - [x] Least privilege at settle: tender opens clearing accounts with settle 0.3.0's `accounts:system`, not `admin`.

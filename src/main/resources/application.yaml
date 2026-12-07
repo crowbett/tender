@@ -7,6 +7,11 @@ spring:
   mvc:
     problemdetails:
       enabled: true
+  http:
+    clients:
+      imperative:
+        # Apache HttpClient is on the classpath only for webhooks, whose DNS lookups it lets tender check.
+        factory: jdk
   kafka:
     # A consumer span per record, continuing the trace whose context settle put in the record's headers.
     listener:

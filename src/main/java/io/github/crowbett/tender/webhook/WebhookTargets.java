@@ -6,6 +6,11 @@ import java.net.UnknownHostException;
 import java.util.List;
 import java.util.Optional;
 import java.util.stream.Stream;
+import org.apache.hc.client5.http.DnsResolver;
+import org.apache.hc.client5.http.impl.classic.HttpClientBuilder;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.http.client.ClientHttpRequestFactoryBuilder;
+import org.springframework.boot.http.client.HttpComponentsClientHttpRequestFactoryBuilder;
 import org.springframework.stereotype.Component;
 
 /**
@@ -14,12 +19,14 @@ import org.springframework.stereotype.Component;
  * Every address the host resolves to must be publicly routable, unless private networks are allowed, as only local
  * development and tests do.
  *
- * <p>The check runs when an endpoint is registered and again before each delivery, since DNS can change in between.
- * The HTTP client resolves the name once more when it connects, so a name that changes in that instant is not caught;
- * a deployment that must close that gap sends webhooks through an egress proxy that enforces the same rule.
+ * <p>The check runs when an endpoint is registered, to tell the merchant at once, and on every delivery inside the
+ * HTTP client's own DNS lookup, so the addresses checked are the addresses connected to. A name that answers with a
+ * public address when checked and a private one when connected to (DNS rebinding) is refused too.
  */
 @Component
 class WebhookTargets {
+
+    static final String NOT_PUBLIC_REASON = "the webhook URL's host is not a public address";
 
     /** Ranges that are not publicly routable (IANA's special-purpose registries), by first address and prefix length. */
     private static final List<Range> NOT_PUBLIC = Stream.of(
@@ -51,9 +58,16 @@ class WebhookTargets {
             .toList();
 
     private final boolean allowPrivateNetworks;
+    private final Lookup lookup;
 
+    @Autowired
     WebhookTargets(WebhookProperties properties) {
+        this(properties, InetAddress::getAllByName);
+    }
+
+    WebhookTargets(WebhookProperties properties, Lookup lookup) {
         this.allowPrivateNetworks = properties.allowPrivateNetworks();
+        this.lookup = lookup;
     }
 
     /** Why tender will not send to this URL's host, or empty if it may. */
@@ -65,22 +79,69 @@ class WebhookTargets {
         if (host == null) {
             return Optional.of("the webhook URL has no host");
         }
-        InetAddress[] addresses;
         try {
-            addresses = InetAddress.getAllByName(host);
+            addresses(host);
+            return Optional.empty();
+        } catch (NotPublicAddressException e) {
+            return Optional.of(NOT_PUBLIC_REASON);
         } catch (UnknownHostException e) {
             return Optional.of("the webhook URL's host does not resolve");
         }
-        for (InetAddress address : addresses) {
-            if (!isPublic(address)) {
-                return Optional.of("the webhook URL's host is not a public address");
+    }
+
+    /**
+     * Requests that connect only to addresses tender may send to, checked in the lookup the connection uses. The
+     * client's own retries are off: each request is one recorded attempt, and the outbox decides when to try again.
+     */
+    HttpComponentsClientHttpRequestFactoryBuilder requestFactory() {
+        return ClientHttpRequestFactoryBuilder.httpComponents()
+                .withDnsResolver(new Resolver())
+                .withHttpClientCustomizer(HttpClientBuilder::disableAutomaticRetries);
+    }
+
+    private InetAddress[] addresses(String host) throws UnknownHostException {
+        InetAddress[] addresses = lookup.addresses(host);
+        if (!allowPrivateNetworks) {
+            for (InetAddress address : addresses) {
+                if (!isPublic(address)) {
+                    throw new NotPublicAddressException();
+                }
             }
         }
-        return Optional.empty();
+        return addresses;
     }
 
     static boolean isPublic(InetAddress address) {
         return NOT_PUBLIC.stream().noneMatch(range -> range.contains(address));
+    }
+
+    /** Resolves a host name to its addresses: the system's resolver, or a test's. */
+    @FunctionalInterface
+    interface Lookup {
+        InetAddress[] addresses(String host) throws UnknownHostException;
+    }
+
+    /** A host with any address tender may not send to fails to connect, as if it did not resolve at all. */
+    static final class NotPublicAddressException extends UnknownHostException {
+
+        private static final long serialVersionUID = 1L;
+
+        NotPublicAddressException() {
+            super(NOT_PUBLIC_REASON);
+        }
+    }
+
+    private final class Resolver implements DnsResolver {
+
+        @Override
+        public InetAddress[] resolve(String host) throws UnknownHostException {
+            return addresses(host);
+        }
+
+        @Override
+        public String resolveCanonicalHostname(String host) throws UnknownHostException {
+            return resolve(host)[0].getCanonicalHostName();
+        }
     }
 
     private static final class Range {

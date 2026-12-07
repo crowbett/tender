@@ -11,7 +11,6 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.boot.http.client.ClientHttpRequestFactoryBuilder;
 import org.springframework.boot.http.client.HttpClientSettings;
 import org.springframework.boot.http.client.HttpRedirects;
 import org.springframework.http.MediaType;
@@ -23,8 +22,9 @@ import org.springframework.web.client.RestClientException;
 /**
  * Delivers due webhook events: claims a batch, posts each to its merchant's endpoint at once on virtual threads, and
  * records the outcome. Redirects are not followed, and anything but a 2xx is a failure to be retried, so an endpoint
- * that is down, slow or broken still receives the event once it recovers. An endpoint whose host has come to resolve to
- * an address tender may not send to is not called; that too is a failed attempt, retried in case DNS changes back.
+ * that is down, slow or broken still receives the event once it recovers. An endpoint whose host resolves, as the
+ * connection is made, to an address tender may not send to is not called (see {@link WebhookTargets}); that too is a
+ * failed attempt, retried in case DNS changes back.
  */
 @Component
 class WebhookDispatcher {
@@ -33,7 +33,6 @@ class WebhookDispatcher {
 
     private final WebhookOutbox outbox;
     private final WebhookEndpoints endpoints;
-    private final WebhookTargets targets;
     private final WebhookProperties properties;
     private final RestClient http;
     private final Clock clock;
@@ -47,10 +46,9 @@ class WebhookDispatcher {
             Clock clock) {
         this.outbox = outbox;
         this.endpoints = endpoints;
-        this.targets = targets;
         this.properties = properties;
         this.http = builder.clone()
-                .requestFactory(ClientHttpRequestFactoryBuilder.jdk()
+                .requestFactory(targets.requestFactory()
                         .build(HttpClientSettings.defaults()
                                 .withTimeouts(properties.connectTimeout(), properties.readTimeout())
                                 .withRedirects(HttpRedirects.DONT_FOLLOW)))
@@ -85,11 +83,7 @@ class WebhookDispatcher {
         if (endpoint.isEmpty()) {
             attempt = new WebhookOutbox.Attempt(start, Duration.ZERO, null, "the merchant has no webhook endpoint");
         } else {
-            URI url = endpoint.get().url();
-            Optional<String> refusal = targets.refusal(url);
-            attempt = refusal.isPresent()
-                    ? new WebhookOutbox.Attempt(start, Duration.ZERO, null, refusal.get())
-                    : post(url, endpoint.get().secret(), event, start);
+            attempt = post(endpoint.get().url(), endpoint.get().secret(), event, start);
         }
         try {
             outbox.record(event, attempt);
@@ -113,8 +107,10 @@ class WebhookDispatcher {
                     .exchange((request, response) -> response.getStatusCode().value());
             return new WebhookOutbox.Attempt(start, Duration.between(start, clock.instant()), status, null);
         } catch (RestClientException e) {
-            String reason = e.getMostSpecificCause().getClass().getSimpleName() + ": "
-                    + e.getMostSpecificCause().getMessage();
+            Throwable cause = e.getMostSpecificCause();
+            String reason = cause instanceof WebhookTargets.NotPublicAddressException
+                    ? WebhookTargets.NOT_PUBLIC_REASON
+                    : cause.getClass().getSimpleName() + ": " + cause.getMessage();
             log.info("Webhook event {} to merchant {} failed: {}", event.id(), event.merchantId(), reason);
             return new WebhookOutbox.Attempt(start, Duration.between(start, clock.instant()), null, reason);
         }
