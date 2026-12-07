@@ -3,7 +3,7 @@
 A payment gateway in front of [settle](https://github.com/crowbett/settle), the double-entry ledger it uses as its book
 of record: merchants authorise, capture, cancel and refund through tender; settle holds and moves the money. T1 to T4
 are done ([roadmap](docs/roadmap.md)); each money, concurrency, recovery, signature and address guarantee below was
-proven by breaking the code once and watching its test fail.
+proven by breaking the code once and watching its test fail. Image: `ghcr.io/crowbett/tender:0.1.1` (amd64, arm64).
 
 ## What it shows
 
