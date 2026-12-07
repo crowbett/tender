@@ -50,6 +50,6 @@ proven by a test that fails when the code is broken, and performance numbers onl
   verification sample rejects a tampered body or a stale timestamp.
 
 ## T4: both services together
-- [ ] A compose file runs tender, settle, the provider simulator, Postgres and Kafka.
-- [ ] One trace follows a payment from the merchant's request through tender, settle and Kafka.
+- [x] A compose file runs tender, settle, the provider simulator, Postgres and Kafka.
+- [x] One trace follows a payment from the merchant's request through tender, settle and Kafka.
 - [ ] A Gatling test of authorise-and-capture across both services; record measured numbers with hardware and method.

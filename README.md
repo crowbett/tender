@@ -3,7 +3,7 @@
 A payment gateway in front of [settle](https://github.com/crowbett/settle), the double-entry ledger it uses as its book
 of record. Merchants authorise, capture, cancel and refund payments through tender; settle holds and moves the money.
 
-**Status:** T1 (wallets), T2 (cards) and T3 (webhooks) are done; T4 is next. Plan: [docs/roadmap.md](docs/roadmap.md).
+**Status:** T1 (wallets), T2 (cards) and T3 (webhooks) are done; T4 (both services together) is in progress. Plan: [docs/roadmap.md](docs/roadmap.md).
 
 ## What it shows
 
@@ -29,6 +29,8 @@ of record. Merchants authorise, capture, cancel and refund payments through tend
   SHA-256 hash); tender calls settle as an OAuth2 client-credentials client with a cached token.
 - **A pinned contract.** Tender never reads settle's database. Integration tests run the released
   `ghcr.io/crowbett/settle:0.2.1` image, with its own Postgres and Kafka, through Testcontainers.
+- **One trace end to end.** OpenTelemetry follows a payment from the merchant's request through tender, settle and
+  settle's Kafka event back to tender; a test and CI's compose run (in Jaeger) both check every hop is in the trace.
 
 ## API
 
@@ -51,9 +53,8 @@ RFC 9457 problem details. Amounts are integers in minor units.
 Needs JDK 25 (`mise install`) and Docker. Wallets are funded from outside tender, by another settle client.
 
 ```sh
-./gradlew bootTestRun   # tender on :8081; settle 0.2.1, the card simulator, Postgres and Kafka in containers
-curl -X POST localhost:8081/api/v1/merchants -H 'Authorization: Bearer tk_demooperator_demo-operator-secret' \
-  -H 'Content-Type: application/json' -d '{"name":"shop","currency":"USD"}'
+./gradlew bootBuildImage :simulator:bootBuildImage && docker compose --profile stack up -d
+scripts/trace-check.sh  # one payment: tender :8081 -> settle 0.2.1 :8080 -> Kafka -> tender; Jaeger on :16686
 ```
 
 ## Test it

@@ -27,8 +27,9 @@ import org.springframework.context.annotation.Import;
             "tender.webhooks.require-https=false",
             "tender.webhooks.read-timeout=PT1S",
             "tender.webhooks.initial-backoff=PT0S",
-            "tender.webhooks.max-attempts=3"
+            "tender.webhooks.max-attempts=3",
+            "management.opentelemetry.tracing.export.schedule-delay=100ms"
         })
 @AutoConfigureMockMvc
-@Import({TestcontainersConfiguration.class, TenderApiConfiguration.class})
+@Import({TestcontainersConfiguration.class, TenderApiConfiguration.class, InMemoryTracing.class})
 public @interface IntegrationTest {}

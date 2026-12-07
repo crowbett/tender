@@ -70,6 +70,11 @@ artifacts {
     add(bootArchive.name, tasks.bootJar)
 }
 
+// ./gradlew :simulator:bootBuildImage builds cardsim:latest for compose.yaml's stack profile.
+tasks.bootBuildImage {
+    imageName = "cardsim"
+}
+
 spotless {
     java {
         palantirJavaFormat(

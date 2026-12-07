@@ -8,9 +8,17 @@ spring:
     problemdetails:
       enabled: true
   kafka:
+    # A consumer span per record, continuing the trace whose context settle put in the record's headers.
+    listener:
+      observation-enabled: true
     consumer:
       # A new consumer group starts at the beginning, so no expiry from before tender first ran is missed.
       auto-offset-reset: earliest
+      properties:
+        # Settle owns its topics and declares their partitions. Started first, tender's subscription would otherwise
+        # create settle.pending-transfers with one partition; settle then adds five, and tender would not read them
+        # until its next metadata refresh, minutes later. Without this, tender waits for settle to create the topic.
+        allow.auto.create.topics: false
   security:
     oauth2:
       client:
@@ -31,6 +39,18 @@ spring:
         provider:
           settle:
             token-uri: ${tender.settle.base-url}/oauth2/token
+
+management:
+  tracing:
+    sampling:
+      # A caller's sampled traceparent is always honoured; otherwise one request in ten is traced. Settle samples the
+      # same way and honours tender's choice, so a traced payment is traced through both.
+      probability: 0.1
+  otlp:
+    metrics:
+      export:
+        # OTLP carries traces only, to the collector MANAGEMENT_OPENTELEMETRY_TRACING_EXPORT_OTLP_ENDPOINT names.
+        enabled: false
 
 server:
   # Settle takes 8080 when both run on one machine.

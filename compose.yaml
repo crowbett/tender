@@ -1,5 +1,9 @@
 # ./gradlew bootRun starts tender's own Postgres from here and runs the API on the host, on port 8081 so it can run
 # beside settle (8080).
+#
+# The whole system in containers, with Jaeger for traces:
+#   ./gradlew bootBuildImage :simulator:bootBuildImage && docker compose --profile stack up -d
+# tender on :8081, settle (demo clients) on :8080 or $SETTLE_PORT, Jaeger's UI on :16686.
 services:
   postgres:
     image: postgres:18-alpine
@@ -13,3 +17,98 @@ services:
       test: ["CMD", "pg_isready", "-U", "tender", "-d", "tender"]
       interval: 2s
       retries: 30
+
+  tender:
+    profiles: [stack]
+    image: tender:latest
+    depends_on:
+      postgres:
+        condition: service_healthy
+      kafka:
+        condition: service_started
+      settle:
+        condition: service_started
+      cardsim:
+        condition: service_started
+    ports:
+      - "8081:8081"
+    environment:
+      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/tender
+      SPRING_DATASOURCE_USERNAME: tender
+      SPRING_DATASOURCE_PASSWORD: tender
+      SPRING_KAFKA_BOOTSTRAP_SERVERS: kafka:19092
+      TENDER_SETTLE_BASE_URL: http://settle:8080
+      TENDER_SETTLE_CLIENT_SECRET: tender-demo-secret
+      TENDER_PROVIDER_BASE_URL: http://cardsim:8090
+      TENDER_PROVIDER_API_KEY: demo-provider-key
+      TENDER_PROVIDER_CALLBACK_SECRET: demo-callback-secret
+      TENDER_PROVIDER_CALLBACK_URL: http://tender:8081/api/v1/provider/callbacks
+      # Demo values: a well-known operator key, and webhooks allowed to plain-http endpoints.
+      TENDER_SECURITY_OPERATOR_KEY: tk_demooperator_demo-operator-secret
+      TENDER_WEBHOOKS_REQUIRE_HTTPS: "false"
+      MANAGEMENT_OPENTELEMETRY_TRACING_EXPORT_OTLP_ENDPOINT: http://jaeger:4318/v1/traces
+
+  settle:
+    profiles: [stack]
+    image: ghcr.io/crowbett/settle:0.2.1
+    depends_on:
+      settle-postgres:
+        condition: service_healthy
+      kafka:
+        condition: service_started
+    ports:
+      - "${SETTLE_PORT:-8080}:8080"
+    environment:
+      SPRING_PROFILES_ACTIVE: demo
+      SPRING_DATASOURCE_URL: jdbc:postgresql://settle-postgres:5432/settle
+      SPRING_DATASOURCE_USERNAME: settle
+      SPRING_DATASOURCE_PASSWORD: settle
+      SPRING_KAFKA_BOOTSTRAP_SERVERS: kafka:19092
+      # Tender's client; admin only to open its card clearing accounts (SYSTEM accounts).
+      SETTLE_SECURITY_CLIENTS_TENDER_SECRET: tender-demo-secret
+      SETTLE_SECURITY_CLIENTS_TENDER_SCOPES: accounts:read,accounts:write,transfers:write,admin
+      MANAGEMENT_OPENTELEMETRY_TRACING_EXPORT_OTLP_ENDPOINT: http://jaeger:4318/v1/traces
+
+  settle-postgres:
+    profiles: [stack]
+    image: postgres:18-alpine
+    environment:
+      POSTGRES_DB: settle
+      POSTGRES_USER: settle
+      POSTGRES_PASSWORD: settle
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "settle", "-d", "settle"]
+      interval: 2s
+      retries: 30
+
+  kafka:
+    # Reachable only inside this network, so it never takes a host port another stack may be using.
+    profiles: [stack]
+    image: apache/kafka-native:4.4.0
+    environment:
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@localhost:9093
+      KAFKA_LISTENERS: DOCKER://:19092,CONTROLLER://:9093
+      KAFKA_ADVERTISED_LISTENERS: DOCKER://kafka:19092
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: DOCKER:PLAINTEXT,CONTROLLER:PLAINTEXT
+      KAFKA_INTER_BROKER_LISTENER_NAME: DOCKER
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
+
+  cardsim:
+    profiles: [stack]
+    image: cardsim:latest
+    environment:
+      CARDSIM_API_KEY: demo-provider-key
+      CARDSIM_CALLBACK_SECRET: demo-callback-secret
+
+  jaeger:
+    # Receives both services' traces over OTLP and shows them at http://localhost:16686.
+    profiles: [stack]
+    image: jaegertracing/jaeger:2.23.0
+    ports:
+      - "16686:16686"

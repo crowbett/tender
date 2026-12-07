@@ -29,3 +29,20 @@ jobs:
         with:
           name: test-reports
           path: build/reports/
+
+  stack:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "25"
+      - uses: gradle/actions/setup-gradle@v6
+      # Package tender and the card simulator with Cloud Native Buildpacks, run both services from compose.yaml on a
+      # fresh stack, and check one payment's trace spans tender, settle and Kafka in Jaeger.
+      - run: ./gradlew bootBuildImage :simulator:bootBuildImage
+      - run: docker compose --profile stack up -d
+      - run: scripts/trace-check.sh
+      - if: failure()
+        run: docker compose --profile stack logs
