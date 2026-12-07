@@ -66,5 +66,5 @@ proven by a test that fails when the code is broken, and performance numbers onl
 
 ## v0.1.1: first release (done)
 - [x] A `v*` tag runs the gate, smoke-tests the image natively on amd64 and arm64 (a traced payment through the
-  compose stack) and publishes `ghcr.io/crowbett/tender:<version>`. The `v0.1.0` tag published nothing: its build
-  ran the simulator's image build under the same name, and the two collided.
+  compose stack) and publishes `ghcr.io/crowbett/tender:<version>`. A `v0.1.0` attempt published nothing (its
+  build also ran the simulator's image build under the same name, and the two collided), so its tag was removed.
