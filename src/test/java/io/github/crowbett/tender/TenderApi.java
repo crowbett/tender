@@ -95,8 +95,8 @@ public final class TenderApi {
 
     /** Asks to pay {@code amount} by {@code card}, a token from the card provider. */
     public Response authorizeCard(Merchant merchant, String key, String card, long amount) {
-        Map<String, Object> body = Map.of("card", card, "amount", amount, "currency", "USD");
-        return post("/api/v1/payments", merchant.apiKey(), key, body);
+        return post(
+                "/api/v1/payments", merchant.apiKey(), key, Map.of("card", card, "amount", amount, "currency", "USD"));
     }
 
     public Response authorizeCard(Merchant merchant, String card, long amount) {
