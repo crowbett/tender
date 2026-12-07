@@ -4,6 +4,8 @@ on:
   push:
     branches: [main]
   pull_request:
+  # A run GitHub fails to start cannot be re-run; this starts a fresh one.
+  workflow_dispatch:
 
 permissions:
   contents: read
